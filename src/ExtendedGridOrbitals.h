@@ -317,6 +317,8 @@ public:
     void computeGram(const ExtendedGridOrbitals& orbitals,
         dist_matrix::DistMatrix<DISTMATDTYPE>& gram_mat);
 #endif
+    void computeGram(
+        const ExtendedGridOrbitals& orbitals, ReplicatedMatrix& gram_mat);
 
     ScalarType maxAbsValue() const { return block_vector_.maxAbsValue(); }
 

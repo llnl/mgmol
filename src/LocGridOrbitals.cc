@@ -20,12 +20,14 @@
 #include "HDFrestart.h"
 #include "Laph4M.h"
 #include "LocGridOrbitals.h"
+#include "LocalMatrices2ReplicatedMatrix.h"
 #include "LocalizationRegions.h"
 #include "MPIdata.h"
 #include "Masks4Orbitals.h"
 #include "MasksSet.h"
 #include "Mesh.h"
 #include "ProjectedMatrices.h"
+#include "ReplicatedMatrix.h"
 #include "ReplicatedWorkSpace.h"
 #include "SquareLocalMatrices.h"
 #include "SubCell.h"
@@ -1025,6 +1027,51 @@ void LocGridOrbitals<ScalarType>::multiply_by_matrix(
 #endif
 
 template <typename ScalarType>
+void LocGridOrbitals<ScalarType>::multiply_by_matrix(
+    const ReplicatedMatrix& matrix, const double alpha,
+    LocGridOrbitals<ScalarType>& product)
+{
+    prod_matrix_tm_.start();
+
+    std::unique_ptr<ScalarType[]> tmp_product;
+    ScalarType* product_ptr = product.getPsi(0);
+    if (this == &product)
+    {
+        tmp_product.reset(new ScalarType[loc_numpt_ * chromatic_number_]);
+        product_ptr = tmp_product.get();
+    }
+
+    // build a local complete matrix from the replicated matrix
+    std::vector<DISTMATDTYPE> work_matrix(numst_ * numst_);
+    matrix.get(work_matrix.data(), numst_);
+
+    std::vector<DISTMATDTYPE> matrix_local(
+        chromatic_number_ * chromatic_number_);
+
+    const size_t slnumpt = loc_numpt_ * sizeof(ScalarType);
+
+    // loop over subdomains
+    for (short iloc = 0; iloc < subdivx_; iloc++)
+    {
+        ScalarType* phi = getPsi(0, iloc);
+
+        matrixToLocalMatrix(iloc, work_matrix.data(), matrix_local.data());
+
+        // Compute loc_numpt_ rows (for subdomain iloc)
+        LinearAlgebraUtils<MemorySpace::Host>::MPgemmNN(loc_numpt_,
+            chromatic_number_, chromatic_number_, 1., phi, lda_,
+            matrix_local.data(), chromatic_number_, alpha, product_ptr,
+            loc_numpt_);
+
+        for (int color = 0; color < chromatic_number_; color++)
+            memcpy(
+                phi + color * lda_, product_ptr + color * loc_numpt_, slnumpt);
+    }
+
+    prod_matrix_tm_.stop();
+}
+
+template <typename ScalarType>
 int LocGridOrbitals<ScalarType>::read_hdf5(HDFrestart& h5f_file)
 {
     assert(proj_matrices_ != nullptr);
@@ -1763,6 +1810,23 @@ void LocGridOrbitals<ScalarType>::computeGram(
     sl2dm->accumulate(ss, gram_mat);
 }
 #endif
+
+template <typename ScalarType>
+void LocGridOrbitals<ScalarType>::computeGram(
+    const LocGridOrbitals<ScalarType>& orbitals, ReplicatedMatrix& gram_mat)
+{
+    SquareLocalMatrices<MATDTYPE, MemorySpace::Host> ss(
+        subdivx_, chromatic_number_);
+
+    getLocalOverlap(orbitals, ss);
+
+    LocalMatrices2ReplicatedMatrix* sl2rm
+        = LocalMatrices2ReplicatedMatrix::instance();
+
+    gram_mat.clear();
+
+    sl2rm->accumulate(ss, gram_mat);
+}
 
 // compute the lower-triangular part of the overlap matrix
 template <typename ScalarType>

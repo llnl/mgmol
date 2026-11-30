@@ -17,6 +17,7 @@
 #ifdef MGMOL_USE_SCALAPACK
 #include "LocalMatrices2DistMatrix.h"
 #endif
+#include "LocalMatrices2ReplicatedMatrix.h"
 #include "LocalizationRegions.h"
 #include "MPIdata.h"
 #include "Mesh.h"
@@ -1158,6 +1159,22 @@ void ExtendedGridOrbitals<ScalarType>::computeGram(
     sl2dm->accumulate(ss, gram_mat);
 }
 #endif
+
+template <typename ScalarType>
+void ExtendedGridOrbitals<ScalarType>::computeGram(
+    const ExtendedGridOrbitals& orbitals, ReplicatedMatrix& gram_mat)
+{
+    SquareLocalMatrices<MATDTYPE, MemorySpace::Host> ss(1, numst_);
+
+    getLocalOverlap(orbitals, ss);
+
+    LocalMatrices2ReplicatedMatrix* sl2rm
+        = LocalMatrices2ReplicatedMatrix::instance();
+
+    gram_mat.clear();
+
+    sl2rm->accumulate(ss, gram_mat);
+}
 
 // compute the lower-triangular part of the overlap matrix
 template <typename ScalarType>

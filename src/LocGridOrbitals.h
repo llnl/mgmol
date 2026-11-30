@@ -339,6 +339,8 @@ public:
     void computeGram(const LocGridOrbitals& orbitals,
         dist_matrix::DistMatrix<DISTMATDTYPE>& gram_mat);
 #endif
+    void computeGram(
+        const LocGridOrbitals& orbitals, ReplicatedMatrix& gram_mat);
 
     ScalarType maxAbsValue() const { return block_vector_.maxAbsValue(); }
 
@@ -421,6 +423,9 @@ public:
     void multiply_by_matrix(const dist_matrix::DistMatrix<DISTMATDTYPE>&,
         const double alpha, LocGridOrbitals& product);
 #endif
+    // product = (*this) * matrix + alpha * product
+    void multiply_by_matrix(
+        const ReplicatedMatrix&, const double alpha, LocGridOrbitals& product);
     void multiplyByMatrix2states(const int st1, const int st2,
         const double* mat, LocGridOrbitals& product);
 
