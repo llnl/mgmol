@@ -12,10 +12,31 @@
 #include "ExtendedGridOrbitals.h"
 #include "LocGridOrbitals.h"
 #include "ProjectedMatrices.h"
+#include "ReplicatedMatrix.h"
 
 #ifdef MGMOL_USE_SCALAPACK
 #include "DistMatrixTools.h"
 #endif
+
+// Align orbitalss1 with orbitals2 using a Procrustes transform
+// computed with matrices of type MatrixType
+template <class OrbitalsType, class MatrixType>
+static void alignOrbitals(OrbitalsType& orbitals1, OrbitalsType& orbitals2)
+{
+    const int numst = orbitals2.numst();
+
+    MatrixType matQ("Q", numst, numst);
+    orbitals1.computeGram(orbitals2, matQ);
+
+    MatrixType yyt("yyt", numst, numst);
+    getProcrustesTransform(matQ, yyt);
+
+    orbitals1.multiply_by_matrix(matQ, 0., orbitals1);
+    orbitals1.axpy((ORBDTYPE)-1., orbitals2);
+    // note (jlf 11/25/26): following line does not seem to help. To be
+    // investigated
+    // orbitals1.multiply_by_matrix(yyt, 0., orbitals1);
+}
 
 template <class OrbitalsType>
 void OrbitalsExtrapolationOrder2<OrbitalsType>::extrapolate_orbitals(
@@ -23,19 +44,27 @@ void OrbitalsExtrapolationOrder2<OrbitalsType>::extrapolate_orbitals(
 {
     Control& ct = *(Control::instance());
 
+    // the alignment of the orbitals needs dense matrices, of the type
+    // selected at runtime for the projected matrices
+    bool use_replicated_proj_mat = false;
 #ifdef MGMOL_USE_SCALAPACK
-    bool align_orbitals = false;
+    bool use_dist_proj_mat = false;
+#endif
     if (ct.OuterSolver() != OuterSolverType::ABPG
         && ct.OuterSolver() != OuterSolverType::NLCG)
     {
         ProjectedMatricesInterface* proj_matrices
             = (*orbitals)->getProjMatrices();
+        if (dynamic_cast<ProjectedMatrices<ReplicatedMatrix>*>(proj_matrices))
+            use_replicated_proj_mat = true;
+#ifdef MGMOL_USE_SCALAPACK
         if (dynamic_cast<
                 ProjectedMatrices<dist_matrix::DistMatrix<DISTMATDTYPE>>*>(
                 proj_matrices))
-            align_orbitals = true;
-    }
+            use_dist_proj_mat = true;
 #endif
+    }
+
     new_orbitals->assign(**orbitals);
 
     // do the extrapolation if previous orbitals exist (not at first step)
@@ -46,28 +75,20 @@ void OrbitalsExtrapolationOrder2<OrbitalsType>::extrapolate_orbitals(
         if (ct.verbose > 0 && onpe0)
             (*MPIdata::sout) << "Extrapolate orbitals order 2..." << std::endl;
 
-            // align orbitals_minus1_ with new_orbitals
-#ifdef MGMOL_USE_SCALAPACK
-        if (align_orbitals)
+        // align orbitals_minus1_ with new_orbitals
+        if (use_replicated_proj_mat)
         {
-            if (ct.verbose > 0 && onpe0)
-                (*MPIdata::sout)
-                    << "Align orbitals from previous step..." << std::endl;
-            dist_matrix::DistMatrix<DISTMATDTYPE> matQ("Q", ct.numst, ct.numst);
-            orbitals_minus1->computeGram(*new_orbitals, matQ);
-
-            dist_matrix::DistMatrix<DISTMATDTYPE> yyt(
-                "yyt", ct.numst, ct.numst);
-            getProcrustesTransform(matQ, yyt);
-
-            orbitals_minus1->multiply_by_matrix(matQ, 0., *orbitals_minus1);
-            orbitals_minus1->axpy((ORBDTYPE)-1., *new_orbitals);
-            // note (jlf 11/25/26): following line does not seem to help. To be
-            // investigated
-            // orbitals_minus1->multiply_by_matrix(yyt, 0., *orbitals_minus1);
+            alignOrbitals<OrbitalsType, ReplicatedMatrix>(
+                *orbitals_minus1, *new_orbitals);
         }
-        else // !align_orbitals
+#ifdef MGMOL_USE_SCALAPACK
+        else if (use_dist_proj_mat)
+        {
+            alignOrbitals<OrbitalsType, dist_matrix::DistMatrix<DISTMATDTYPE>>(
+                *orbitals_minus1, *new_orbitals);
+        }
 #endif
+        else // no alignment
         {
             new_orbitals->scal(2.);
         }
