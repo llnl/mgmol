@@ -551,23 +551,23 @@ void MGmol<OrbitalsType>::run()
 
             finalEnergy();
 
+            if (ct.unoccupied_)
+                computeExcitedStates(*current_orbitals_, *ions_);
+
             printMM();
 
             break;
 
         case AtomsDynamicType::MD:
             md(&current_orbitals_, *ions_);
-            // finalEnergy();
             break;
 
         case AtomsDynamicType::LBFGS:
             lbfgsrlx(&current_orbitals_, *ions_);
-            // finalEnergy();
             break;
 
         case AtomsDynamicType::FIRE:
             runfire(&current_orbitals_, *ions_);
-            // finalEnergy();
             break;
 
         default:

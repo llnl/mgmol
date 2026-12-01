@@ -375,7 +375,7 @@ void Control::sync(void)
     if (onpe0 && verbose > 0)
         (*MPIdata::sout) << "Control::sync()" << std::endl;
     // pack
-    const short size_short_buffer = 96;
+    const short size_short_buffer = 97;
     short* short_buffer           = new short[size_short_buffer];
     if (mype_ == 0)
     {
@@ -470,6 +470,7 @@ void Control::sync(void)
         short_buffer[93] = mg_npresmoothing_;
         short_buffer[94] = mg_npostsmoothing_;
         short_buffer[95] = compute_dipole_;
+        short_buffer[96] = unoccupied_;
     }
     else
     {
@@ -693,6 +694,7 @@ void Control::sync(void)
     mg_npresmoothing_  = short_buffer[93];
     mg_npostsmoothing_ = short_buffer[94];
     compute_dipole_    = short_buffer[95];
+    unoccupied_        = short_buffer[96];
 
     numst    = int_buffer[0];
     nel_     = int_buffer[1];
@@ -1453,8 +1455,9 @@ void Control::setOptions(const boost::program_options::variables_map& vm)
         if (str.compare("short_sighted") == 0) short_sighted = 1;
         if (str.compare("exact") == 0) short_sighted = 0;
 
-        tmatrices = vm["ProjectedMatrices.printMM"].as<bool>() ? 1 : 0;
-        rmatrices = vm["ProjectedMatrices.replicated"].as<bool>() ? 1 : 0;
+        tmatrices   = vm["ProjectedMatrices.printMM"].as<bool>() ? 1 : 0;
+        rmatrices   = vm["ProjectedMatrices.replicated"].as<bool>() ? 1 : 0;
+        unoccupied_ = vm["Orbitals.unoccupied"].as<bool>() ? 1 : 0;
 
         if (short_sighted)
         {

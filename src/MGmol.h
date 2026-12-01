@@ -150,6 +150,8 @@ private:
     int setupFromInput(const std::string input_file) override;
     int setupConstraintsFromInput(const std::string input_file) override;
 
+    void computeExcitedStates(OrbitalsType& orbitals, Ions& ions);
+
     // timers
     static Timer total_tm_;
     static Timer setup_tm_;

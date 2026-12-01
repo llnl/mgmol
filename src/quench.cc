@@ -40,6 +40,7 @@
 #include "ProjectedMatricesSparse.h"
 #include "ReplicatedMatrix.h"
 #include "Rho.h"
+#include "SimpleRestartedDavidson.h"
 #include "SpreadsAndCenters.h"
 #include "SubspaceProjector.h"
 #include "SymmetricPair.h"
@@ -551,6 +552,49 @@ int MGmol<OrbitalsType>::outerSolve(OrbitalsType& orbitals,
 }
 
 template <class OrbitalsType>
+void MGmol<OrbitalsType>::computeExcitedStates(
+    OrbitalsType& /*orbitals*/, Ions& /*ions*/)
+{
+    // does not do anything for an arbitrary OrbitalsType
+}
+
+template <>
+void MGmol<ExtendedGridOrbitals<ORBDTYPE>>::computeExcitedStates(
+    ExtendedGridOrbitals<ORBDTYPE>& orbitals, Ions& ions)
+{
+    const std::vector<std::vector<int>>& gids(orbitals.getOverlappingGids());
+
+    MGmol_MPI& mmpi      = *(MGmol_MPI::instance());
+    const bool with_spin = (mmpi.nspin() > 1);
+    if (mmpi.instancePE0()) std::cout << "computeExcitedStates..." << std::endl;
+
+    ExtendedGridOrbitals<ORBDTYPE> work_orbitals(
+        "work_orbitals", orbitals, false);
+
+    // computed excited states with a frozen Hamiltonian
+    // try with ReplicatedMatrix first
+    if (std::dynamic_pointer_cast<ProjectedMatrices<ReplicatedMatrix>>(
+            proj_matrices_))
+    {
+        SimpleRestartedDavidson<ExtendedGridOrbitals<ORBDTYPE>,
+            ReplicatedMatrix>
+            unocc_solver(
+                std::cout, ions, hamiltonian_.get(), this, gids, with_spin);
+        unocc_solver.solve(orbitals, work_orbitals);
+    }
+#ifdef MGMOL_USE_SCALAPACK
+    else
+    {
+        SimpleRestartedDavidson<ExtendedGridOrbitals<ORBDTYPE>,
+            dist_matrix::DistMatrix<DISTMATDTYPE>>
+            unocc_solver(
+                std::cout, ions, hamiltonian_.get(), this, gids, with_spin);
+        unocc_solver.solve(orbitals, work_orbitals);
+    }
+#endif
+}
+
+template <class OrbitalsType>
 int MGmol<OrbitalsType>::quench(OrbitalsType& orbitals, Ions& ions,
     const int max_inner_steps, const int iprint, double& last_eks)
 {
@@ -628,7 +672,6 @@ int MGmol<OrbitalsType>::quench(OrbitalsType& orbitals, Ions& ions,
     {
         aomm_.reset();
     }
-    orbitals_precond_.reset();
 
     // Get the n.l. energy
     // TODO: Fix bug where energy vs. time output is incorrect if get_evnl is

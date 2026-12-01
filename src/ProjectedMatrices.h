@@ -68,8 +68,8 @@ class ProjectedMatrices : public ProjectedMatricesInterface
     std::unique_ptr<SquareLocalMatrices<double, MemorySpace::Host>> localHl_;
     std::unique_ptr<SquareSubMatrix<double>> localHnl_;
 
-    void printEigenvaluesHa(std::ostream& os) const;
-    void printEigenvaluesEV(std::ostream& os) const;
+    void printEigenvaluesHa(std::ostream& os, const unsigned int nmax) const;
+    void printEigenvaluesEV(std::ostream& os, const unsigned int nmax) const;
 
     void computeChemicalPotentialAndOccupations(
         const std::vector<double>& energies, const double width,
@@ -346,7 +346,8 @@ public:
     int writeSavedDM(HDFrestart& h5f_file) override;
     int readDM(HDFrestart& h5f_file) override;
     int readWFDM(HDFrestart& h5f_file) override;
-    void printEigenvalues(std::ostream& os) const;
+    void printEigenvalues(
+        std::ostream& os, const unsigned int nmax = INT_MAX) const;
     void updateDM() override;
     void updateDMwithEigenstates();
     void updateDMwithSP2();

@@ -70,6 +70,12 @@ void ProjectedMatrices2N<MatrixType>::iterativeUpdateDMwithEigenstates(
     ProjectedMatrices<MatrixType>::buildDM(*work2N_);
 }
 
+template <class MatrixType>
+void ProjectedMatrices2N<MatrixType>::computeEigenstates(MatrixType& vectors)
+{
+    ProjectedMatrices<MatrixType>::solveGenEigenProblem(vectors);
+}
+
 #ifdef MGMOL_USE_SCALAPACK
 template class ProjectedMatrices2N<dist_matrix::DistMatrix<double>>;
 #endif
