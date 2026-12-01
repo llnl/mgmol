@@ -508,6 +508,9 @@ public:
     short init_type;
     float init_rc;
 
+    // flag for post-computing unoccupied states
+    short unoccupied_;
+
     // MD flag
     float dt;
     short enforceVmass0;

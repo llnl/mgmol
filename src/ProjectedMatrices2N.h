@@ -34,6 +34,8 @@ public:
         // we are assuming Gram matrix=identity
         ProjectedMatrices<MatrixType>::dm_->diagonalize('v', occ, vect);
     }
+
+    void computeEigenstates(MatrixType& vectors);
 };
 
 #endif

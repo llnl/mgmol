@@ -81,7 +81,7 @@ eigenvalue0 = -0.916
 if abs(eigenvalues[0]-eigenvalue0)>tol:
   print("Expected eigenvalue 0 to be {}".format(eigenvalue0))
   sys.exit(1)
-eigenvalue8 = 0.219
+eigenvalue8 = 0.182
 if abs(eigenvalues[8]-eigenvalue8)>tol:
   print("Expected eigenvalue 8 to be {}".format(eigenvalue8))
   sys.exit(1)

@@ -163,6 +163,7 @@ set(SOURCES
  PowerGen.cc
  SuperSampling.cc
  DavidsonSolver.cc
+ SimpleRestartedDavidson.cc
  magma_singleton.cc
  ChebyshevApproximation.cc
  ChebyshevApproximationInterface.cc

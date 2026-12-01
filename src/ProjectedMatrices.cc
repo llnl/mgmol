@@ -807,13 +807,15 @@ int ProjectedMatrices<MatrixType>::readWFDM(HDFrestart& h5f_file)
 }
 
 template <class MatrixType>
-void ProjectedMatrices<MatrixType>::printEigenvalues(std::ostream& os) const
+void ProjectedMatrices<MatrixType>::printEigenvalues(
+    std::ostream& os, const unsigned int nmax) const
 {
-    printEigenvaluesHa(os);
+    printEigenvaluesHa(os, nmax);
 }
 
 template <class MatrixType>
-void ProjectedMatrices<MatrixType>::printEigenvaluesEV(std::ostream& os) const
+void ProjectedMatrices<MatrixType>::printEigenvaluesEV(
+    std::ostream& os, const unsigned int nmax) const
 {
     Control& ct     = *(Control::instance());
     MGmol_MPI& mmpi = *(MGmol_MPI::instance());
@@ -826,7 +828,7 @@ void ProjectedMatrices<MatrixType>::printEigenvaluesEV(std::ostream& os) const
         os.setf(std::ios::right, std::ios::adjustfield);
         os.setf(std::ios::fixed, std::ios::floatfield);
         os << std::setprecision(3);
-        for (unsigned int i = 0; i < dim_; i++)
+        for (unsigned int i = 0; i < std::min(dim_, nmax); i++)
         {
             if ((i % 10) == 0) os << std::endl;
             os << std::setw(7) << RY2EV * eigenvalues_[i] << " ";
@@ -839,7 +841,8 @@ void ProjectedMatrices<MatrixType>::printEigenvaluesEV(std::ostream& os) const
 }
 
 template <class MatrixType>
-void ProjectedMatrices<MatrixType>::printEigenvaluesHa(std::ostream& os) const
+void ProjectedMatrices<MatrixType>::printEigenvaluesHa(
+    std::ostream& os, const unsigned int nmax) const
 {
     Control& ct     = *(Control::instance());
     MGmol_MPI& mmpi = *(MGmol_MPI::instance());
@@ -852,7 +855,7 @@ void ProjectedMatrices<MatrixType>::printEigenvaluesHa(std::ostream& os) const
         os.setf(std::ios::right, std::ios::adjustfield);
         os.setf(std::ios::fixed, std::ios::floatfield);
         os << std::setprecision(3);
-        for (unsigned int i = 0; i < dim_; i++)
+        for (unsigned int i = 0; i < std::min(dim_, nmax); i++)
         {
             if ((i % 10) == 0) os << std::endl;
             os << std::setw(7) << 0.5 * eigenvalues_[i] << " ";
