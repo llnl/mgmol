@@ -406,8 +406,7 @@ int read_config(int argc, char** argv, po::variables_map& vm,
         }
         if (vm.count("atomicCoordinates"))
         {
-            coords_filename
-                = vm["atomicCoordinates"].as<std::vector<std::string>>()[0];
+            coords_filename = vm["atomicCoordinates"].as<std::string>();
             std::cout << "Coordinates files is: " << coords_filename << "\n";
         }
         else
