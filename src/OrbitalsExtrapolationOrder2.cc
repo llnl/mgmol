@@ -42,6 +42,8 @@ template <class OrbitalsType>
 void OrbitalsExtrapolationOrder2<OrbitalsType>::extrapolate_orbitals(
     OrbitalsType** orbitals, OrbitalsType* new_orbitals)
 {
+    assert(new_orbitals);
+
     Control& ct = *(Control::instance());
 
     // the alignment of the orbitals needs dense matrices, of the type

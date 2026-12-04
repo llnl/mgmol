@@ -48,6 +48,7 @@ enum class WFExtrapolationType
     Order2,
     Order3,
     Reversible,
+    None,
     UNDEFINED
 };
 
@@ -670,11 +671,13 @@ public:
         switch (wf_extrapolation_)
         {
             case 0:
-                return WFExtrapolationType::Reversible;
+                return WFExtrapolationType::None;
             case 1:
                 return WFExtrapolationType::Order2;
             case 2:
                 return WFExtrapolationType::Order3;
+            case 10:
+                return WFExtrapolationType::Reversible;
             default:
                 return WFExtrapolationType::UNDEFINED;
         }

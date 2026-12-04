@@ -11,6 +11,7 @@
 #define MGMOL_OrbitalsExtrapolationFACTORY_H
 
 #include "MGmol_abort.h"
+#include "OrbitalsExtrapolationNone.h"
 #include "OrbitalsExtrapolationOrder2.h"
 #include "OrbitalsExtrapolationOrder3.h"
 
@@ -28,6 +29,9 @@ public:
                 break;
             case WFExtrapolationType::Order3:
                 orbitals_extrapol = new OrbitalsExtrapolationOrder3<T>();
+                break;
+            case WFExtrapolationType::None:
+                orbitals_extrapol = new OrbitalsExtrapolationNone<T>();
                 break;
             default:
                 mgmol_abort(
