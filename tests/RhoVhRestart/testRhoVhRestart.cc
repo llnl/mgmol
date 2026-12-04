@@ -106,9 +106,10 @@ int testPotRestart(MGmolInterface* mgmol_)
     double rel_error = error_gf.norm2() / vh0_gf.norm2();
     if (rank == 0)
     {
-        printf("FOM potential relative error: %.3e\n", rel_error);
+        std::cerr << std::setprecision(4);
+        std::cerr << "FOM potential relative error: " << rel_error << std::endl;
     }
-    if (rel_error > 2e-9)
+    if (rel_error > 2e-10)
     {
         if (rank == 0)
         {
