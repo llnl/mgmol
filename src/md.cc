@@ -156,7 +156,12 @@ void MGmol<OrbitalsType>::extrapolate_orbitals(OrbitalsType** orbitals)
 {
     md_extrapolateOrbitals_tm.start();
 
-    OrbitalsType* new_orbitals = new_orbitals_with_current_LRs();
+    Control& ct = *(Control::instance());
+
+    OrbitalsType* new_orbitals
+        = (ct.WFExtrapolation() == WFExtrapolationType::None)
+              ? nullptr
+              : new_orbitals_with_current_LRs();
 
     orbitals_extrapol_->extrapolate_orbitals(orbitals, new_orbitals);
 
