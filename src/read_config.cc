@@ -332,7 +332,8 @@ int read_config(int argc, char** argv, po::variables_map& vm,
             "Algorithm for updating Density Matrix: Mixing, MVP, HMVP")(
             "DensityMatrix.nb_inner_it", po::value<short>()->default_value(3),
             "Max. number of inner iterations in DM optimization")(
-            "DensityMatrix.algo",
+            "DensityMatrix.reorder", po::value<bool>()->default_value(false),
+            "Reorder DM vectors with low occupations")("DensityMatrix.algo",
             po::value<std::string>()->default_value("Diagonalization"),
             "Algorithm for computing Density Matrix. "
             "Diagonalization or SP2 or Chebyshev.")("DensityMatrix.use_old",
