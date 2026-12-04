@@ -375,7 +375,7 @@ void Control::sync(void)
     if (onpe0 && verbose > 0)
         (*MPIdata::sout) << "Control::sync()" << std::endl;
     // pack
-    const short size_short_buffer = 97;
+    const short size_short_buffer = 98;
     short* short_buffer           = new short[size_short_buffer];
     if (mype_ == 0)
     {
@@ -471,6 +471,7 @@ void Control::sync(void)
         short_buffer[94] = mg_npostsmoothing_;
         short_buffer[95] = compute_dipole_;
         short_buffer[96] = unoccupied_;
+        short_buffer[97] = dm_reorder_;
     }
     else
     {
@@ -695,6 +696,7 @@ void Control::sync(void)
     mg_npostsmoothing_ = short_buffer[94];
     compute_dipole_    = short_buffer[95];
     unoccupied_        = short_buffer[96];
+    dm_reorder_        = short_buffer[97];
 
     numst    = int_buffer[0];
     nel_     = int_buffer[1];
@@ -1780,6 +1782,7 @@ void Control::setOptions(const boost::program_options::variables_map& vm)
         dm_mix         = vm["DensityMatrix.mixing"].as<float>();
         dm_tol         = vm["DensityMatrix.tol"].as<float>();
         dm_inner_steps = vm["DensityMatrix.nb_inner_it"].as<short>();
+        dm_reorder_    = vm["DensityMatrix.reorder"].as<bool>() ? 1 : 0;
         dm_use_old_    = vm["DensityMatrix.use_old"].as<bool>() ? 1 : 0;
         str            = vm["DensityMatrix.algo"].as<std::string>();
         if (str.compare("Diagonalization") == 0)

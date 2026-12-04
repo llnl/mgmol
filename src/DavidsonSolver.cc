@@ -24,8 +24,8 @@
 #include "Rho.h"
 #include "tools.h"
 
+#include <algorithm>
 #include <iomanip>
-#include <numeric> // for std::iota
 
 template <class OrbitalsType, class MatrixType>
 Timer DavidsonSolver<OrbitalsType, MatrixType>::solve_tm_(
@@ -280,7 +280,146 @@ void DavidsonSolver<OrbitalsType, MatrixType>::buildTarget2N_MVP(
     target_tm_.stop();
 }
 
-#ifndef MGMOL_USE_SCALAPACK
+// copy of a matrix into a host array (available on all the MPI tasks),
+// and initialization of a matrix from a host array
+static void getHostCopy(
+    const ReplicatedMatrix& mat, double* const host, const int ld)
+{
+    mat.get(host, ld);
+}
+
+static void initFromHostCopy(
+    ReplicatedMatrix& mat, const double* const host, const int ld)
+{
+    mat.init(host, ld);
+}
+
+#ifdef MGMOL_USE_SCALAPACK
+static void getHostCopy(const dist_matrix::DistMatrix<DISTMATDTYPE>& mat,
+    double* const host, const int ld)
+{
+    mat.allgather(host, ld);
+}
+
+static void initFromHostCopy(dist_matrix::DistMatrix<DISTMATDTYPE>& mat,
+    const double* const host, const int ld)
+{
+    mat.init(host, ld);
+}
+#endif
+
+// The eigenvectors of the density matrix are defined only up to a rotation
+// within any set of (nearly) degenerate eigenvalues. When such a set straddles
+// the boundary between the first numst columns (not used) and the last numst
+// columns (used to build the new orbitals), the subspace that is kept depends
+// on numerical noise, and thus on the platform. This is typically the case for
+// the many eigenvectors with an occupation of about 0.
+//
+// To make that choice well defined, the eigenvectors of such a set are rotated
+// to diagonalize the projector onto the numst lowest energy eigenvectors of H
+// (ev). The ones with the largest weight in that projector (those with the
+// lowest energy) are moved to the last columns.
+// Eigenvectors with eigenvalues that are not degenerate with the ones at the
+// boundary are left unchanged.
+//
+// eval has to be sorted in increasing order, and evect has to be orthogonal.
+// On return, eval contains the eigenvalues associated with the columns of evect
+template <class MatrixType>
+static void rotateDegenerateEigenvectors(const MatrixType& ev,
+    MatrixType& evect, std::vector<double>& eval, const int numst,
+    const bool print, MPI_Comm comm)
+{
+    const int n2 = 2 * numst;
+    assert(static_cast<int>(eval.size()) == n2);
+    assert(std::is_sorted(eval.begin(), eval.end()));
+
+    // eigenvalues closer than this are considered to be degenerate
+    const double degeneracy_tol = 1.e-8;
+
+    // nothing to do if the eigenvalues at the boundary are not degenerate
+    if (eval[numst] - eval[numst - 1] > degeneracy_tol) return;
+
+    // find the set [lo, hi] of eigenvalues degenerate with the ones at the
+    // boundary
+    int lo = numst - 1;
+    while (lo > 0 && eval[lo] - eval[lo - 1] <= degeneracy_tol)
+        lo--;
+    int hi = numst;
+    while (hi < n2 - 1 && eval[hi + 1] - eval[hi] <= degeneracy_tol)
+        hi++;
+    const int m     = hi - lo + 1; // size of the set
+    const int nkeep = hi - numst + 1; // number of vectors of the set to use
+
+    // only keep the numst lowest energy eigenvectors of H
+    MatrixType ev_low("ev_low", n2, n2);
+    {
+        std::vector<double> host(n2 * n2);
+        getHostCopy(ev, host.data(), n2);
+        std::fill(host.begin() + numst * n2, host.end(), 0.);
+        initFromHostCopy(ev_low, host.data(), n2);
+    }
+
+    // overlaps between those eigenvectors of H (rows) and the ones of the
+    // density matrix (columns)
+    MatrixType p("p", n2, n2);
+    p.gemm('t', 'n', 1, ev_low, evect, 0);
+
+    // projector onto those eigenvectors, in the basis of the eigenvectors
+    // of the density matrix, restricted to the set of degenerate eigenvectors
+    MatrixType q("q", n2, n2);
+    q.gemm('t', 'n', 1, p, p, 0);
+    MatrixType proj("proj", m, m);
+    proj.getsub(q, m, m, lo, lo);
+
+    // rotation within the set that diagonalizes the projector
+    // (columns are sorted by increasing weight in the projector)
+    MatrixType rot("rot", m, m);
+    std::vector<double> weights(m);
+    proj.syev('v', 'l', weights, rot);
+
+    // make sure all MPI tasks use the same rotation
+    std::vector<double> rot_host(m * m);
+    getHostCopy(rot, rot_host.data(), m);
+    MPI_Bcast(rot_host.data(), m * m, MPI_DOUBLE, 0, comm);
+    initFromHostCopy(rot, rot_host.data(), m);
+
+    // eigenvalue associated with each rotated vector (the density matrix is
+    // diagonal in the basis of its eigenvectors)
+    const std::vector<double> set_eval(
+        eval.begin() + lo, eval.begin() + hi + 1);
+    for (int k = 0; k < m; k++)
+    {
+        double e = 0.;
+        for (int j = 0; j < m; j++)
+        {
+            const double r = rot_host[j + k * m];
+            e += r * r * set_eval[j];
+        }
+        eval[lo + k] = e;
+    }
+
+    // rotate the eigenvectors of the set
+    MatrixType full_rot("full_rot", n2, n2);
+    full_rot.identity();
+    full_rot.assign(rot, lo, lo);
+    MatrixType tmp("tmp", n2, n2);
+    tmp.gemm('n', 'n', 1, evect, full_rot, 0);
+    evect = tmp;
+
+    if (print)
+    {
+        std::cout << "Rotate " << m
+                  << " degenerate eigenvectors of the DM (index " << lo
+                  << " to " << hi << ") to select " << nkeep << std::endl;
+        // the choice is still ambiguous if the weights of the last vector
+        // kept and the first vector not kept are the same
+        if (m > nkeep && weights[m - nkeep] - weights[m - nkeep - 1] < 1.e-6)
+            std::cout << "WARNING: weights of selected (" << weights[m - nkeep]
+                      << ") and rejected (" << weights[m - nkeep - 1]
+                      << ") eigenvectors are almost the same" << std::endl;
+    }
+}
+
 // to differentiate very low occupation vectors, extract those with
 // lowest energy
 template <class OrbitalsType, class MatrixType>
@@ -293,117 +432,9 @@ void DavidsonSolver<OrbitalsType, MatrixType>::reorderEigenvectors(
     // get eigenvectors of H used to build target DM
     const MatrixType& ev(proj_mat2N_->getEigenvectors());
 
-    MatrixType p("p", 2 * numst_, 2 * numst_);
-    p.gemm('t', 'n', 1, ev, evect, 0);
-
-#ifndef NDEBUG
-    // verify that the sum of the elements squrade in each column is 1
-    for (int j = 0; j < 2 * numst_; j++)
-    {
-        double a = p.nrm2(j);
-        std::cout << j << "  " << a * a << std::endl;
-        assert(std::abs(a - 1) < 1.e-2);
-    }
-#endif
-
-    // now find evect with largest overlap with first numst_ columns of
-    // ev zero out elements associated with last numst_ columns of ev
-    // (high energy ones)
-    for (int i = numst_; i < 2 * numst_; i++)
-        for (int j = 0; j < 2 * numst_; j++)
-            p.setVal(i, j, 0);
-
-    // do not include eigenstates with overlap below threshold
-    const double overlap_threshold = 0.2;
-    // keep vectors associated with occupation above threshold unchanged
-    const double occ_threshold = 0.01;
-    std::vector<double> w(2 * numst_);
-    int count = 0;
-    for (int j = 0; j < 2 * numst_; j++)
-    {
-        // first compute the norm of the projection onto ev lowest energy states
-        double a = p.nrm2(j);
-        w[j]     = a * a;
-        // std::cout << j << "  " << w[j] << std::endl;
-        //  Set weight to 0 if below tolerance
-        //  By doing that we exclude eigenvectors with very little
-        //  overlap with lowest eigenstates of H in subsequent reordering
-        if (w[j] < overlap_threshold) w[j] = 0;
-
-        if (eval[j] > occ_threshold) w[j] = 1;
-
-        if (w[j] > 0 && w[j] < 1) count++;
-    }
-    if (mmpi.instancePE0() && ct.verbose > 1)
-    {
-        std::cout << "Sort " << count << " eigenvectors" << std::endl;
-        for (int j = 0; j < 2 * numst_; j++)
-        {
-            if (w[j] > 0 && w[j] < 1)
-                std::cout << "eval [" << j << "] = " << eval[j] << std::endl;
-        }
-    }
-
-    // Create a vector of indices [0, 1, 2, ...]
-    std::vector<int> indices(w.size());
-    std::iota(indices.begin(), indices.end(), 0);
-
-    // Sort indices based on values in 'w'
-    std::sort(indices.begin(), indices.end(),
-        [&](int i1, int i2) { return w[i1] < w[i2]; });
-    for (int idx : indices)
-    {
-        if (w[idx] > 0 && w[idx] < 1 && mmpi.instancePE0() && ct.verbose > 2)
-            std::cout << "Original Index: " << idx << ", overlap " << w[idx]
-                      << std::endl;
-    }
-
-    // Broadcast permutations to make sure all MPI tasks use the same
-    MPI_Comm comm = mmpi.commSameSpin();
-    MPI_Bcast(indices.data(), indices.size(), MPI_INT, 0, comm);
-
-    // permutation of eigenvalues
-    {
-        std::vector<double> tmp_eval = eval;
-        int j                        = 0;
-        for (int idx : indices)
-        {
-            if (idx != j && w[idx] > 0 && w[idx] < 1 && mmpi.instancePE0()
-                && ct.verbose > 2)
-                std::cout << idx << " <-> " << j << std::endl;
-            eval[j] = tmp_eval[idx];
-            j++;
-        }
-    }
-
-    // permutation of eigenvectors in evect
-    {
-        MatrixType perm("perm", 2 * numst_, 2 * numst_);
-        int j = 0;
-        for (int idx : indices)
-        {
-            perm.setVal(idx, j, 1);
-            j++;
-        }
-        MatrixType tmp("tmp", 2 * numst_, 2 * numst_);
-        tmp.gemm('n', 'n', 1, evect, perm, 0);
-        evect = tmp;
-    }
-#if 0
-    // repeat to check result
-    p.gemm('t', 'n', 1, ev, evect, 0);
-    for (int i = numst_; i < 2 * numst_; i++)
-        for (int j = 0; j < 2 * numst_; j++)
-            p.setVal(i, j, 0);
-    for (int j = 0; j < 2 * numst_; j++)
-    {
-        double a = p.nrm2(j);
-        w[j]     = a * a;
-        std::cout << j << "  " << w[j] << std::endl;
-    }
-#endif
-};
-#endif
+    rotateDegenerateEigenvectors(ev, evect, eval, numst_,
+        mmpi.instancePE0() && ct.verbose > 1, mmpi.commSameSpin());
+}
 
 // template <class OrbitalsType, class MatrixType>
 // void DavidsonSolver<OrbitalsType,MatrixType>::buildTarget2N_new(
@@ -847,13 +878,11 @@ int DavidsonSolver<OrbitalsType, MatrixType>::solve(
         }
 #endif
 
-#if 0
         // to differentiate very low occupation vectors, extract those with
         // lowest energy
         // Note jlf 6/2026: code is functional, but does not seem to help much
         //                  so turn it off for now
-        reorderEigenvectors(evect, eval);
-#endif
+        if (ct.dm_reorder()) reorderEigenvectors(evect, eval);
 
         // replace orbitals with rightmost numst_ columns of evect
         {

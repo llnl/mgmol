@@ -150,6 +150,10 @@ private:
 
     short dm_use_old_;
 
+    // Reorder DM eigenstates with low occupation based on overlap with H
+    // eigenstates (Davidson only)
+    short dm_reorder_;
+
     // Number of electronic steps per ionic step
     short max_electronic_steps_loose_;
     short max_electronic_steps_tight_;
@@ -237,6 +241,7 @@ public:
 
     bool RLFColoring() const { return (coloring_algo_ % 10 == 0); }
     bool use_old_dm() const { return (dm_use_old_ == 1); }
+    bool dm_reorder() const { return (dm_reorder_ == 1); }
 
     std::string getFullFilename(const std::string& filename)
     {

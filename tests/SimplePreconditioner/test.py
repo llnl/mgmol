@@ -3,6 +3,7 @@ import sys
 import os
 import subprocess
 import string
+from itertools import islice
 
 print("Test Preconditioner (simple)...")
 
@@ -34,19 +35,35 @@ output = subprocess.check_output(command,shell=True)
 os.remove(dst)
 
 #analyse mgmol standard output
-#make sure forces are below tolerance
-lines=output.split(b'\n')
+lines=output.splitlines()
 
-convergence=0
-for line in lines:
+convergence = False
+excited_ev = 0.193
+for i, line in enumerate(lines):
   if line.count(b'DavidsonSolver') and line.count(b'convergence'):
-    convergence=1
-    break
+    print(line)
+    convergence=True
 
-if convergence==0:
+  if convergence:
+    #check one excited eigenvalue
+    if line.count(b'Eigenvalues'):
+      #read second line of eigenvalues
+      next_line = lines[i + 2 : i + 3]
+      print(next_line)
+      for i in next_line:
+        #extract last eigenvalue in line
+        a = eval(i.split()[-1])
+        print("Eigenvalue 19 = {}".format(a))
+        if abs(a-excited_ev) > 1.e-3:
+          print("Expected excited eigenvalue to be {}".format(excited_ev))
+          sys.exit(1)
+      break
+
+if not convergence:
   print("DavidsonSolver did not converge")
   sys.exit(1)
 
+#check forces are below tolerance
 tol = 5.e-5
 nf = 8
 found_forces = False
