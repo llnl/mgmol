@@ -161,8 +161,7 @@ TEST_CASE(
     a.init(q.data(), n);
 
     // replace a with its Procrustes transform
-    ReplicatedMatrix yyt("yyt", n);
-    getProcrustesTransform(a, yyt);
+    getProcrustesTransform(a);
 
     // verify that u2 * a == u1
     Mat qc(n * n);

@@ -2253,6 +2253,7 @@ void DistMatrix<float>::syev(
 #endif
 }
 ////////////////////////////////////////////////////////////////////////////////
+// compute SVD of this as u * sigma * vt
 template <>
 void DistMatrix<double>::gesvd(char jobu, char jobvt, std::vector<double>& s,
     DistMatrix<double>& u, DistMatrix<double>& vt)

@@ -9,11 +9,14 @@
 
 #include "DistMatrix.h"
 
-void getProcrustesTransform(dist_matrix::DistMatrix<DISTMATDTYPE>& q,
-    dist_matrix::DistMatrix<DISTMATDTYPE>& yyt);
-void getAlignFrobeniusTransform(dist_matrix::DistMatrix<DISTMATDTYPE>& omatrix,
-    dist_matrix::DistMatrix<DISTMATDTYPE>& rotation);
-void rotateSym(dist_matrix::DistMatrix<DISTMATDTYPE>& mat,
-    const dist_matrix::DistMatrix<DISTMATDTYPE>& rotation_matrix,
-    dist_matrix::DistMatrix<DISTMATDTYPE>& work);
-void sqrtDistMatrix(dist_matrix::DistMatrix<DISTMATDTYPE>& u);
+template <typename DataType>
+void getProcrustesTransform(dist_matrix::DistMatrix<DataType>& q);
+template <typename DataType>
+void getAlignFrobeniusTransform(dist_matrix::DistMatrix<DataType>& omatrix,
+    dist_matrix::DistMatrix<DataType>& rotation);
+template <typename DataType>
+void rotateSym(dist_matrix::DistMatrix<DataType>& mat,
+    const dist_matrix::DistMatrix<DataType>& rotation_matrix,
+    dist_matrix::DistMatrix<DataType>& work);
+template <typename DataType>
+void sqrtDistMatrix(dist_matrix::DistMatrix<DataType>& u);

@@ -57,7 +57,7 @@ void OrbitalsExtrapolationOrder3<OrbitalsType>::extrapolate_orbitals(
 
             // alignement
             orbitals_minus1_->computeGram(*new_orbitals, matQ);
-            getProcrustesTransform(matQ, yyt);
+            getProcrustesTransform(matQ);
             orbitals_minus1_->multiply_by_matrix(matQ, 0., *orbitals_minus1_);
 
             // compute delta Phi
@@ -70,14 +70,12 @@ void OrbitalsExtrapolationOrder3<OrbitalsType>::extrapolate_orbitals(
             {
                 // alignement
                 orbitals_minus2_->computeGram(*new_orbitals, matQ);
-                getProcrustesTransform(matQ, yyt);
+                getProcrustesTransform(matQ);
                 orbitals_minus2_->multiply_by_matrix(
                     matQ, 0., *orbitals_minus2_);
 
                 // compute delta Phi
                 orbitals_minus2_->axpy((ORBDTYPE)-1., *orbitals_minus1_);
-                orbitals_minus2_->multiply_by_matrix(
-                    yyt, 0., *orbitals_minus2_);
             }
         }
         else

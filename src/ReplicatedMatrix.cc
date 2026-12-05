@@ -45,7 +45,7 @@ void rotateSym(ReplicatedMatrix& mat, const ReplicatedMatrix& rotation_matrix,
     mat.gemm('t', 'n', 1., rotation_matrix, work, 0.);
 }
 
-void getProcrustesTransform(ReplicatedMatrix& q, ReplicatedMatrix& yyt)
+void getProcrustesTransform(ReplicatedMatrix& q)
 {
     const bool onpe0 = ReplicatedMatrix::onpe0_;
 
@@ -71,14 +71,6 @@ void getProcrustesTransform(ReplicatedMatrix& q, ReplicatedMatrix& yyt)
 
     // get q=z*yt
     q.gemm('n', 'n', 1., z, yt, 0.);
-
-    // now calculate yyt matrix
-    std::vector<double> diag(nst);
-    for (int i = 0; i < nst; i++)
-        diag[i] = (eigenvalues[i] < tol) ? 0. : 1.;
-    ReplicatedMatrix gamma("Gamma", diag.data(), nst);
-    z.gemm('t', 'n', 1., yt, gamma, 0.);
-    yyt.gemm('n', 'n', 1., z, yt, 0.);
 }
 
 ReplicatedMatrix::ReplicatedMatrix(
