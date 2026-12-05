@@ -19,7 +19,8 @@ public:
 
     void extrapolate_orbitals(
         OrbitalsType** /*orbitals*/, OrbitalsType* /*new_orbitals*/) override
-    {}
+    {
+    }
 };
 
 #endif

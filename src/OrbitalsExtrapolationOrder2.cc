@@ -29,7 +29,7 @@ static void alignOrbitals(OrbitalsType& orbitals1, OrbitalsType& orbitals2)
     orbitals1.computeGram(orbitals2, matQ);
 
     MatrixType yyt("yyt", numst, numst);
-    getProcrustesTransform(matQ, yyt);
+    getProcrustesTransform(matQ);
 
     orbitals1.multiply_by_matrix(matQ, 0., orbitals1);
     orbitals1.axpy((ORBDTYPE)-1., orbitals2);

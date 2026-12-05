@@ -39,7 +39,7 @@ class ReplicatedMatrix
 public:
     friend class ReplicatedVector;
 
-    friend void getProcrustesTransform(ReplicatedMatrix&, ReplicatedMatrix&);
+    friend void getProcrustesTransform(ReplicatedMatrix&);
 
     static void setMPIcomm(MPI_Comm comm)
     {
@@ -152,9 +152,7 @@ public:
 
 void rotateSym(ReplicatedMatrix&, const ReplicatedMatrix&, ReplicatedMatrix&);
 
-// Replace q by the orthogonal matrix closest to q (in the Frobenius norm),
-// and compute in yyt the projector onto the right singular vectors of q
-// associated with singular values larger than 0.5
-void getProcrustesTransform(ReplicatedMatrix& q, ReplicatedMatrix& yyt);
+// Replace q by the orthogonal matrix closest to q (in the Frobenius norm)
+void getProcrustesTransform(ReplicatedMatrix& q);
 
 #endif

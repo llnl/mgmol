@@ -13,8 +13,8 @@
 
 #include <vector>
 
-void getProcrustesTransform(dist_matrix::DistMatrix<DISTMATDTYPE>& q,
-    dist_matrix::DistMatrix<DISTMATDTYPE>& yyt)
+template <typename DataType>
+void getProcrustesTransform(dist_matrix::DistMatrix<DataType>& q)
 {
     MGmol_MPI& mmpi = *(MGmol_MPI::instance());
 
@@ -23,15 +23,15 @@ void getProcrustesTransform(dist_matrix::DistMatrix<DISTMATDTYPE>& q,
     MatricesBlacsContext& mbc(MatricesBlacsContext::instance());
     const dist_matrix::BlacsContext& bc = *mbc.bcxt();
     const int nst                       = q.m();
-    const DISTMATDTYPE tol              = 0.5;
+    const DataType tol                  = 0.5;
 
-    dist_matrix::DistMatrix<DISTMATDTYPE> z("z", bc, nst, nst);
-    dist_matrix::DistMatrix<DISTMATDTYPE> yt("yt", bc, nst, nst);
+    dist_matrix::DistMatrix<DataType> u("z", bc, nst, nst);
+    dist_matrix::DistMatrix<DataType> vt("vt", bc, nst, nst);
 
-    std::vector<DISTMATDTYPE> eigenvalues(nst);
+    std::vector<DataType> eigenvalues(nst);
 
-    // get z and yt
-    q.gesvd('V', 'V', eigenvalues, z, yt);
+    // SVD on input matrix q to get u and vt
+    q.gesvd('V', 'V', eigenvalues, u, vt);
     if (mmpi.instancePE0())
     {
         std::cout << "Procrustes: Small singular values: ";
@@ -40,45 +40,37 @@ void getProcrustesTransform(dist_matrix::DistMatrix<DISTMATDTYPE>& q,
         std::cout << std::endl;
     }
 
-    // get q=z*yt
-    q.gemm('n', 'n', 1., z, yt, 0.);
-
-    // now calculate yyt matrix
-    std::vector<DISTMATDTYPE> diag(nst);
-    for (int i = 0; i < nst; i++)
-        diag[i] = (eigenvalues[i] < tol) ? 0. : 1.;
-    dist_matrix::DistMatrix<DISTMATDTYPE> gamma(
-        "Gamma", bc, &diag[0], nst, nst);
-    z.gemm('t', 'n', 1., yt, gamma, 0.);
-    yyt.gemm('n', 'n', 1., z, yt, 0.);
+    // output q = u*vt
+    q.gemm('n', 'n', 1., u, vt, 0.);
 }
 
 // Find
 // rotation = arg min_U ||psi*U-phi||_F
 // by computing U=(O*O^T)^{-1/2}*O
-void getAlignFrobeniusTransform(dist_matrix::DistMatrix<DISTMATDTYPE>& omatrix,
-    dist_matrix::DistMatrix<DISTMATDTYPE>& rotation)
+template <typename DataType>
+void getAlignFrobeniusTransform(dist_matrix::DistMatrix<DataType>& omatrix,
+    dist_matrix::DistMatrix<DataType>& rotation)
 {
     MatricesBlacsContext& mbc(MatricesBlacsContext::instance());
     const dist_matrix::BlacsContext& bc = *mbc.bcxt();
     const int nst                       = omatrix.m();
 
     // get z=o*o^t
-    dist_matrix::DistMatrix<DISTMATDTYPE> zmat("z", bc, nst, nst);
+    dist_matrix::DistMatrix<DataType> zmat("z", bc, nst, nst);
     zmat.gemm('n', 't', 1., omatrix, omatrix, 0.);
 
-    dist_matrix::DistMatrix<DISTMATDTYPE> vmat("v", bc, nst, nst);
-    std::vector<DISTMATDTYPE> eigenvalues(nst);
+    dist_matrix::DistMatrix<DataType> vmat("v", bc, nst, nst);
+    std::vector<DataType> eigenvalues(nst);
 
     zmat.syev('V', 'u', eigenvalues, vmat);
 
     for (int i = 0; i < nst; i++)
         eigenvalues[i] = 1. / sqrt(eigenvalues[i]);
 
-    dist_matrix::DistMatrix<DISTMATDTYPE> gamma(
+    dist_matrix::DistMatrix<DataType> gamma(
         "Gamma", bc, &eigenvalues[0], nst, nst);
 
-    dist_matrix::DistMatrix<DISTMATDTYPE> work("w", bc, nst, nst);
+    dist_matrix::DistMatrix<DataType> work("w", bc, nst, nst);
     // work = vmat*gamma with gamma symmetric
     work.symm('r', 'l', 1., gamma, vmat, 0.);
 
@@ -89,26 +81,28 @@ void getAlignFrobeniusTransform(dist_matrix::DistMatrix<DISTMATDTYPE>& omatrix,
 }
 
 // rotate symmetric matrix mat
-void rotateSym(dist_matrix::DistMatrix<DISTMATDTYPE>& mat,
-    const dist_matrix::DistMatrix<DISTMATDTYPE>& rotation_matrix,
-    dist_matrix::DistMatrix<DISTMATDTYPE>& work)
+template <typename DataType>
+void rotateSym(dist_matrix::DistMatrix<DataType>& mat,
+    const dist_matrix::DistMatrix<DataType>& rotation_matrix,
+    dist_matrix::DistMatrix<DataType>& work)
 {
     work.symm('l', 'l', 1., mat, rotation_matrix, 0.);
     mat.gemm('t', 'n', 1., rotation_matrix, work, 0.);
 }
 
-void sqrtDistMatrix(dist_matrix::DistMatrix<DISTMATDTYPE>& u)
+template <typename DataType>
+void sqrtDistMatrix(dist_matrix::DistMatrix<DataType>& u)
 {
     // std::cout << "sqrtDistMatrix()" << std::endl;
     const int nst = u.m();
 
-    dist_matrix::DistMatrix<DISTMATDTYPE> w("w", nst, nst);
-    dist_matrix::DistMatrix<DISTMATDTYPE> z("z", nst, nst);
+    dist_matrix::DistMatrix<DataType> w("w", nst, nst);
+    dist_matrix::DistMatrix<DataType> z("z", nst, nst);
 
-    std::vector<DISTMATDTYPE> eigenvalues(nst);
+    std::vector<DataType> eigenvalues(nst);
 
     // a = (u+Id).
-    dist_matrix::DistMatrix<DISTMATDTYPE> a(u);
+    dist_matrix::DistMatrix<DataType> a(u);
     w.identity();
     a.axpy(1., w);
 
@@ -120,7 +114,7 @@ void sqrtDistMatrix(dist_matrix::DistMatrix<DISTMATDTYPE>& u)
     {
         eigenvalues[i] = 1. / sqrt(eigenvalues[i]);
     }
-    dist_matrix::DistMatrix<DISTMATDTYPE> g("g", &eigenvalues[0], nst);
+    dist_matrix::DistMatrix<DataType> g("g", &eigenvalues[0], nst);
 
     // u = z * g * z**T
     w.symm('r', 'l', 1., g, z, 0.);
@@ -129,3 +123,12 @@ void sqrtDistMatrix(dist_matrix::DistMatrix<DISTMATDTYPE>& u)
     // u = a * g
     u.symm('r', 'l', 1., g, a, 0.);
 }
+
+template void getProcrustesTransform(dist_matrix::DistMatrix<double>& q);
+template void getAlignFrobeniusTransform(
+    dist_matrix::DistMatrix<double>& omatrix,
+    dist_matrix::DistMatrix<double>& rotation);
+template void rotateSym(dist_matrix::DistMatrix<double>& mat,
+    const dist_matrix::DistMatrix<double>& rotation_matrix,
+    dist_matrix::DistMatrix<double>& work);
+template void sqrtDistMatrix(dist_matrix::DistMatrix<double>&);
