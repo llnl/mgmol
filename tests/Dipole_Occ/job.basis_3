@@ -1,5 +1,5 @@
 #!/bin/tcsh
-#SBATCH -N 8
+#SBATCH -N 1
 #SBATCH -t 0:10:00
 #SBATCH -p pdebug
 #SBATCH -A genddfem
@@ -17,13 +17,15 @@ setenv LD_LIBRARY_PATH ${maindir}/build_quartz/libROM/build/lib:$LD_LIBRARY_PATH
 
 set exe     = ${maindir}/build_quartz/libROM/build/examples/misc/combine_samples
 
-set snapshot_files = ""
-set snapdir = data_${ncpus}
-
+# Sampling setting for the ROM basis (from job.offline)
 set efield_min = 0.00000
 set efield_max = 0.00010
 set efield_num_increments = 1
 
+set snapshot_files = ""
+set snapdir = data_${ncpus}
+
+# 3 occupation patterns: 222200, 222020, 222002
 foreach i (`seq 0 $efield_num_increments`)
   set ex = `echo "scale=5; $efield_min + $i * ($efield_max - $efield_min) / ($efield_num_increments)" | bc`
   set ex = `printf "%.5f" $ex` 

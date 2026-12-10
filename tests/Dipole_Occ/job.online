@@ -1,5 +1,5 @@
 #!/bin/tcsh
-#SBATCH -N 8
+#SBATCH -N 1
 #SBATCH -t 0:10:00
 #SBATCH -p pbatch
 #SBATCH -A genddfem
@@ -11,19 +11,23 @@ setenv OMP_NUM_THREADS 1
 
 set ncpus = 8
 
+# Electric field for generating the initial wavefunctions (from job.init)
 set ex_init = 0.00000
 set ey_init = 0.00000
 set ez_init = 0.00000
 
+# Sampling setting for the ROM basis (from job.offline)
+set efield_min = 0.00000
+set efield_max = 0.00010
+set efield_num_increments = 2
+
+# Electric field for the online test 
 set ex_test = 0.00005
 set ey_test = 0.00005
 set ez_test = 0.00005
 
+# Occupation pattern appended with rdim - 6 zeros
 set occ = "1., 1., 1., 0.5, 0.25, 0.25"
-
-set efield_min = 0.00000
-set efield_max = 0.00010
-set efield_num_increments = 2
 set rdim = 20
 
 set maindir = /p/lustre2/cheung26/mgmol
@@ -37,6 +41,7 @@ source $maindir/scripts/modules.quartz
 
 set coord_file = h2o.in
 
+# nempty = rdim - 4
 set nocc = 4
 @ ne = $rdim - $nocc
 echo "ne = $ne"
@@ -44,23 +49,9 @@ echo "ne = $ne"
 set exe     = mgmol-opt
 cp $maindir/install_quartz/bin/$exe .
 
-set init_tag = ${ex_init}_${ey_init}_${ez_init}
-
-set cfg_init = efield_${rdim}_${init_tag}_init.cfg
-cp efield_init.cfg ${cfg_init}
-sed -i "s/NCPUS/${ncpus}/g" ${cfg_init}
-sed -i "s/EX_VAL/${ex_init}/g" ${cfg_init}
-sed -i "s/EY_VAL/${ey_init}/g" ${cfg_init}
-sed -i "s/EZ_VAL/${ez_init}/g" ${cfg_init}
-sed -i "s/NE/${ne}/g" ${cfg_init}
-sed -i "s/NB/${rdim}/g" ${cfg_init}
-
-echo "Running ${exe} with ${cfg_init}"
-echo "ne = $ne"
-srun -p pdebug -n $ncpus $exe -c $cfg_init -i $coord_file > init_results_${rdim}_${init_tag}.out
-
 set test_tag = ${ex_test}_${ey_test}_${ez_test}
 
+# Appending rdim - 6 zeros
 set nnz = `echo $occ | tr ',' ' ' | wc -w`
 @ nz = $rdim - $nnz
 set i = 1
@@ -69,6 +60,7 @@ while ($i <= $nz)
     @ i++
 end
 
+# Reference run
 set cfg_ref = efield_${rdim}_${test_tag}_ref.cfg
 cp efield_ref.cfg ${cfg_ref}
 sed -i "s/NCPUS/${ncpus}/g" ${cfg_ref}
@@ -90,9 +82,11 @@ set nfocc = `echo $occ | grep -o "1.," | wc -l`
 set basis_tag = ${efield_min}_${efield_max}_${efield_num_increments}
 set basis_file = data_${ncpus}/dipole_efield_occ${n_occ_samp}_orbitals_basis_${basis_tag}
 
+# Online run with both frozen wavefunction and ROM
 set exe     = testDipole_Occ
 cp $maindir/build_quartz/tests/$exe .
 
+set init_tag = ${ex_init}_${ey_init}_${ez_init}
 set tag = ${test_tag}_${init_tag}_${basis_tag}
 set cfg_online = efield_${rdim}_${tag}_online.cfg
 cp efield_online.cfg ${cfg_online}

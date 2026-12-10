@@ -1,5 +1,5 @@
 #!/bin/tcsh
-#SBATCH -N 8
+#SBATCH -N 1
 #SBATCH -t 1:00:00
 #SBATCH -p pbatch
 #SBATCH -A genddfem
@@ -26,11 +26,14 @@ source $maindir/scripts/modules.quartz
 
 set outdir = data_${ncpus}
 
+# Sampling occupation pattern: 222200, 222020, 222002, 222110, 222101, 222011. One sbatch for each
+set occ = 222101
+
+# Sampling electric field
 set efield_min = 0.00000
 set efield_max = 0.00010
 set efield_num_increments = 2
 
-set occ = 222101
 set cfg_offline = efield_${occ}_offline.cfg
 
 mkdir ${outdir}
