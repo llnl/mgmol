@@ -854,6 +854,15 @@ int DavidsonSolver<OrbitalsType, MatrixType>::solve(
 
         } // inner iterations
 
+        // The loop over the inner iterations is left at its first iteration if
+        // the convergence criterion is satisfied (or if the maximum number of
+        // iterations is reached): the orbitals are final.
+        // At this point proj_mat2N_ and the eigenvectors are the ones of the
+        // previous outer iteration, and work_orbitals contains the new, raw,
+        // preconditioned residuals. Updating the orbitals again would corrupt
+        // them (in particular the state(s) with very low occupation).
+        if (retval == 0 || (outer_it == ct.max_electronic_steps)) break;
+
         // update orbitals
         MatrixType evect("EigVect", 2 * numst_, 2 * numst_);
         proj_mat2N_->diagonalizeDM(eval, evect);
