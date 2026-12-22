@@ -83,22 +83,6 @@ add_executable(testConditionDistMatrixPower
                ${CMAKE_SOURCE_DIR}/src/tools/mgmol_mpi_tools.cc
                ${CMAKE_SOURCE_DIR}/src/tools/random.cc
                ${CMAKE_SOURCE_DIR}/tests/ut_main.cc)
-add_executable(testPower
-               ${CMAKE_SOURCE_DIR}/tests/testPower.cc
-               ${CMAKE_SOURCE_DIR}/src/Power.cc
-               ${CMAKE_SOURCE_DIR}/src/magma_singleton.cc
-               ${CMAKE_SOURCE_DIR}/src/local_matrices/LocalMatrices.cc
-               ${CMAKE_SOURCE_DIR}/src/local_matrices/SquareLocalMatrices.cc
-               ${CMAKE_SOURCE_DIR}/src/linear_algebra/mputils.cc
-               ${CMAKE_SOURCE_DIR}/src/linear_algebra/gemm_impl.cc
-               ${CMAKE_SOURCE_DIR}/src/linear_algebra/syrk_impl.cc
-               ${CMAKE_SOURCE_DIR}/src/DistMatrix/DistMatrix.cc
-               ${CMAKE_SOURCE_DIR}/src/DistMatrix/BlacsContext.cc
-               ${CMAKE_SOURCE_DIR}/src/tools/MGmol_MPI.cc
-               ${CMAKE_SOURCE_DIR}/src/tools/mgmol_mpi_tools.cc
-               ${CMAKE_SOURCE_DIR}/src/tools/Timer.cc
-               ${CMAKE_SOURCE_DIR}/src/tools/random.cc
-               ${CMAKE_SOURCE_DIR}/tests/ut_serial_main.cc)
 add_executable(testPowerDistMatrix
                ${CMAKE_SOURCE_DIR}/tests/testPowerDistMatrix.cc
                ${CMAKE_SOURCE_DIR}/src/Power.cc
@@ -116,6 +100,27 @@ add_executable(testPowerDistMatrix
                ${CMAKE_SOURCE_DIR}/src/tools/random.cc
                ${CMAKE_SOURCE_DIR}/tests/ut_main.cc)
 endif(${MGMOL_WITH_SCALAPACK})
+# testPower is serial; DistMatrix is only needed by Power.cc with ScaLAPACK
+set(testPower_sources
+    ${CMAKE_SOURCE_DIR}/tests/testPower.cc
+    ${CMAKE_SOURCE_DIR}/src/Power.cc
+    ${CMAKE_SOURCE_DIR}/src/magma_singleton.cc
+    ${CMAKE_SOURCE_DIR}/src/local_matrices/LocalMatrices.cc
+    ${CMAKE_SOURCE_DIR}/src/local_matrices/SquareLocalMatrices.cc
+    ${CMAKE_SOURCE_DIR}/src/linear_algebra/mputils.cc
+    ${CMAKE_SOURCE_DIR}/src/linear_algebra/gemm_impl.cc
+    ${CMAKE_SOURCE_DIR}/src/linear_algebra/syrk_impl.cc
+    ${CMAKE_SOURCE_DIR}/src/tools/Timer.cc
+    ${CMAKE_SOURCE_DIR}/src/tools/random.cc
+    ${CMAKE_SOURCE_DIR}/tests/ut_serial_main.cc)
+if(${MGMOL_WITH_SCALAPACK})
+  list(APPEND testPower_sources
+      ${CMAKE_SOURCE_DIR}/src/DistMatrix/DistMatrix.cc
+      ${CMAKE_SOURCE_DIR}/src/DistMatrix/BlacsContext.cc
+      ${CMAKE_SOURCE_DIR}/src/tools/MGmol_MPI.cc
+      ${CMAKE_SOURCE_DIR}/src/tools/mgmol_mpi_tools.cc)
+endif()
+add_executable(testPower ${testPower_sources})
 add_executable(testReplicatedProcrustes
                ${CMAKE_SOURCE_DIR}/tests/testReplicatedProcrustes.cc
                ${CMAKE_SOURCE_DIR}/src/LocalMatrices2ReplicatedMatrix.cc
@@ -303,32 +308,35 @@ if(${MGMOL_WITH_SCALAPACK})
       ${CMAKE_SOURCE_DIR}/src/DistMatrix/DistMatrixTools.cc)
 endif()
 add_executable(testGramMatrix ${testGramMatrix_sources})
+# testDensityMatrix uses DistMatrix with ScaLAPACK, and ReplicatedMatrix without
+set(testDensityMatrix_sources
+    ${CMAKE_SOURCE_DIR}/tests/testDensityMatrix.cc
+    ${CMAKE_SOURCE_DIR}/src/DensityMatrix.cc
+    ${CMAKE_SOURCE_DIR}/src/GramMatrix.cc
+    ${CMAKE_SOURCE_DIR}/src/magma_singleton.cc
+    ${CMAKE_SOURCE_DIR}/src/local_matrices/LocalMatrices.cc
+    ${CMAKE_SOURCE_DIR}/src/local_matrices/SquareLocalMatrices.cc
+    ${CMAKE_SOURCE_DIR}/src/LocalMatrices2ReplicatedMatrix.cc
+    ${CMAKE_SOURCE_DIR}/src/ReplicatedMatrix.cc
+    ${CMAKE_SOURCE_DIR}/src/tools/Timer.cc
+    ${CMAKE_SOURCE_DIR}/src/linear_algebra/mputils.cc
+    ${CMAKE_SOURCE_DIR}/src/linear_algebra/syrk_impl.cc
+    ${CMAKE_SOURCE_DIR}/src/linear_algebra/gemm_impl.cc
+    ${CMAKE_SOURCE_DIR}/src/tools/MGmol_MPI.cc
+    ${CMAKE_SOURCE_DIR}/src/tools/mgmol_mpi_tools.cc
+    ${CMAKE_SOURCE_DIR}/src/tools/random.cc
+    ${CMAKE_SOURCE_DIR}/src/ReplicatedWorkSpace.cc
+    ${CMAKE_SOURCE_DIR}/src/hdf_tools.cc
+    ${CMAKE_SOURCE_DIR}/tests/ut_magma_main.cc)
 if(${MGMOL_WITH_SCALAPACK})
-add_executable(testDensityMatrix
-               ${CMAKE_SOURCE_DIR}/tests/testDensityMatrix.cc
-               ${CMAKE_SOURCE_DIR}/src/DensityMatrix.cc
-               ${CMAKE_SOURCE_DIR}/src/GramMatrix.cc
-               ${CMAKE_SOURCE_DIR}/src/Power.cc
-               ${CMAKE_SOURCE_DIR}/src/magma_singleton.cc
-               ${CMAKE_SOURCE_DIR}/src/local_matrices/LocalMatrices.cc
-               ${CMAKE_SOURCE_DIR}/src/local_matrices/SquareLocalMatrices.cc
-               ${CMAKE_SOURCE_DIR}/src/LocalMatrices2ReplicatedMatrix.cc
-               ${CMAKE_SOURCE_DIR}/src/ReplicatedMatrix.cc
-               ${CMAKE_SOURCE_DIR}/src/DistMatrix/DistMatrix.cc
-               ${CMAKE_SOURCE_DIR}/src/DistMatrix/BlacsContext.cc
-               ${CMAKE_SOURCE_DIR}/src/DistMatrix/MatricesBlacsContext.cc
-               ${CMAKE_SOURCE_DIR}/src/DistMatrix/DistMatrixTools.cc
-               ${CMAKE_SOURCE_DIR}/src/tools/Timer.cc
-               ${CMAKE_SOURCE_DIR}/src/linear_algebra/mputils.cc
-               ${CMAKE_SOURCE_DIR}/src/linear_algebra/syrk_impl.cc
-               ${CMAKE_SOURCE_DIR}/src/linear_algebra/gemm_impl.cc
-               ${CMAKE_SOURCE_DIR}/src/tools/MGmol_MPI.cc
-               ${CMAKE_SOURCE_DIR}/src/tools/mgmol_mpi_tools.cc
-               ${CMAKE_SOURCE_DIR}/src/tools/random.cc
-               ${CMAKE_SOURCE_DIR}/src/ReplicatedWorkSpace.cc
-               ${CMAKE_SOURCE_DIR}/src/hdf_tools.cc
-               ${CMAKE_SOURCE_DIR}/tests/ut_magma_main.cc)
-endif(${MGMOL_WITH_SCALAPACK})
+  list(APPEND testDensityMatrix_sources
+      ${CMAKE_SOURCE_DIR}/src/Power.cc
+      ${CMAKE_SOURCE_DIR}/src/DistMatrix/DistMatrix.cc
+      ${CMAKE_SOURCE_DIR}/src/DistMatrix/BlacsContext.cc
+      ${CMAKE_SOURCE_DIR}/src/DistMatrix/MatricesBlacsContext.cc
+      ${CMAKE_SOURCE_DIR}/src/DistMatrix/DistMatrixTools.cc)
+endif()
+add_executable(testDensityMatrix ${testDensityMatrix_sources})
 add_executable(testRhoVhRestart
                ${CMAKE_SOURCE_DIR}/tests/RhoVhRestart/testRhoVhRestart.cc)
 add_executable(testEnergyAndForces
@@ -395,9 +403,9 @@ add_test(NAME testConditionDistMatrixPower
 add_test(NAME testPowerDistMatrix
          COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 4 ${MPIEXEC_PREFLAGS}
                  ${CMAKE_CURRENT_BINARY_DIR}/testPowerDistMatrix)
+endif(${MGMOL_WITH_SCALAPACK})
 add_test(NAME testPower
          COMMAND ${CMAKE_CURRENT_BINARY_DIR}/testPower)
-endif(${MGMOL_WITH_SCALAPACK})
 add_test(NAME testReplicatedProcrustes
          COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 4 ${MPIEXEC_PREFLAGS}
                  ${CMAKE_CURRENT_BINARY_DIR}/testReplicatedProcrustes)
@@ -437,11 +445,9 @@ set_tests_properties(testIons PROPERTIES
 add_test(NAME testGramMatrix
          COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 4 ${MPIEXEC_PREFLAGS}
                  ${CMAKE_CURRENT_BINARY_DIR}/testGramMatrix)
-if(${MGMOL_WITH_SCALAPACK})
 add_test(NAME testDensityMatrix
          COMMAND ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 4 ${MPIEXEC_PREFLAGS}
                  ${CMAKE_CURRENT_BINARY_DIR}/testDensityMatrix)
-endif(${MGMOL_WITH_SCALAPACK})
 add_test(NAME testEnergyAndForces
          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/EnergyAndForces/test.py
          ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 4 ${MPIEXEC_PREFLAGS}
@@ -819,19 +825,18 @@ target_include_directories(testAndersonMix PRIVATE
                            ${CMAKE_SOURCE_DIR}/tests/Anderson
                            ${HDF5_INCLUDE_DIRS})
 target_include_directories(testGramMatrix PRIVATE ${Boost_INCLUDE_DIRS})
+target_include_directories(testDensityMatrix PRIVATE ${Boost_INCLUDE_DIRS} ${HDF5_INCLUDE_DIRS})
+target_include_directories(testPower PRIVATE ${Boost_INCLUDE_DIRS})
 if(${MGMOL_WITH_SCALAPACK})
 target_include_directories(testDistVector PRIVATE ${Boost_INCLUDE_DIRS})
 target_include_directories(testReplicated2DistMatrix PRIVATE ${Boost_INCLUDE_DIRS})
 target_include_directories(testDistMatrix PRIVATE ${Boost_INCLUDE_DIRS})
 target_include_directories(testConditionDistMatrix PRIVATE ${Boost_INCLUDE_DIRS})
 target_include_directories(testConditionDistMatrixPower PRIVATE ${Boost_INCLUDE_DIRS})
-target_include_directories(testPower PRIVATE ${Boost_INCLUDE_DIRS})
 target_include_directories(testPowerDistMatrix PRIVATE ${Boost_INCLUDE_DIRS})
-target_include_directories(testDensityMatrix PRIVATE ${Boost_INCLUDE_DIRS} ${HDF5_INCLUDE_DIRS})
 
 target_link_libraries(testBlacsContext PRIVATE ${SCALAPACK_LIBRARIES}
   ${BLAS_LIBRARIES} MPI::MPI_CXX)
-target_link_libraries(testDensityMatrix PRIVATE ${HDF5_LIBRARIES})
 endif(${MGMOL_WITH_SCALAPACK})
 
 target_include_directories(testAndersonMix PRIVATE ${Boost_INCLUDE_DIRS})
@@ -849,6 +854,11 @@ target_link_libraries(testRestartEnergyAndForces PRIVATE mgmol_src)
 target_link_libraries(testIons PRIVATE mgmol_src)
 target_link_libraries(testRhoVhRestart mgmol_src)
 
+target_link_libraries(testDensityMatrix PRIVATE ${HDF5_LIBRARIES})
+
+target_link_libraries(testDensityMatrix PRIVATE ${LAPACK_LIBRARIES} ${BLAS_LIBRARIES})
+target_link_libraries(testPower PRIVATE ${BLAS_LIBRARIES})
+
 if(${MAGMA_FOUND})
   target_link_libraries(testDistVector PRIVATE ${SCALAPACK_LIBRARIES}
     ${BLAS_LIBRARIES} MPI::MPI_CXX OpenMP::OpenMP_CXX PkgConfig::MAGMA)
@@ -865,7 +875,7 @@ if(${MAGMA_FOUND})
     MPI::MPI_CXX OpenMP::OpenMP_CXX PkgConfig::MAGMA)
   target_link_libraries(testReplicatedProcrustes PRIVATE
     MPI::MPI_CXX OpenMP::OpenMP_CXX PkgConfig::MAGMA)
-  target_link_libraries(testPower PRIVATE ${BLAS_LIBRARIES} ${SCALAPACK_LIBRARIES}
+  target_link_libraries(testPower PRIVATE ${SCALAPACK_LIBRARIES}
     MPI::MPI_CXX OpenMP::OpenMP_CXX PkgConfig::MAGMA)
   target_link_libraries(testPowerDistMatrix PRIVATE ${BLAS_LIBRARIES}
     ${SCALAPACK_LIBRARIES} MPI::MPI_CXX
@@ -887,7 +897,7 @@ if(${MAGMA_FOUND})
   target_link_libraries(testGramMatrix PRIVATE ${SCALAPACK_LIBRARIES}
     ${BLAS_LIBRARIES} MPI::MPI_CXX OpenMP::OpenMP_CXX PkgConfig::MAGMA)
   target_link_libraries(testDensityMatrix PRIVATE ${SCALAPACK_LIBRARIES}
-    ${BLAS_LIBRARIES} MPI::MPI_CXX OpenMP::OpenMP_CXX PkgConfig::MAGMA)
+    MPI::MPI_CXX OpenMP::OpenMP_CXX PkgConfig::MAGMA)
   target_link_libraries(testOpenmpOffload PRIVATE 
     MPI::MPI_CXX OpenMP::OpenMP_CXX PkgConfig::MAGMA)
 
@@ -917,7 +927,7 @@ else()
     target_link_libraries(testGramMatrix PRIVATE ${SCALAPACK_LIBRARIES}
       ${LAPACK_LIBRARIES} ${BLAS_LIBRARIES} MPI::MPI_CXX OpenMP::OpenMP_CXX)
     target_link_libraries(testDensityMatrix PRIVATE ${SCALAPACK_LIBRARIES}
-      ${LAPACK_LIBRARIES} ${BLAS_LIBRARIES} MPI::MPI_CXX OpenMP::OpenMP_CXX)
+      MPI::MPI_CXX OpenMP::OpenMP_CXX)
   endif(${MGMOL_WITH_SCALAPACK})
   target_link_libraries(testGramMatrix PRIVATE ${LAPACK_LIBRARIES} ${BLAS_LIBRARIES})
   target_link_libraries(testReplicatedProcrustes PRIVATE ${LAPACK_LIBRARIES}
