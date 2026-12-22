@@ -569,16 +569,20 @@ int ReplicatedMatrix::potri(char uplo)
 // A = U**T*U or A = L*L**T computed by potrf
 void ReplicatedMatrix::potrs(char uplo, ReplicatedMatrix& b)
 {
+    assert(b.dim_ == dim_);
+
     int info;
 #ifdef HAVE_MAGMA
     magma_uplo_t magma_uplo = magma_uplo_const(uplo);
 
+    // solve for all the columns of b
     magma_dpotrs_gpu(
-        magma_uplo, dim_, 1, data_.get(), ld_, b.data(), dim_, &info);
+        magma_uplo, dim_, b.dim_, data_.get(), ld_, b.data(), b.ld_, &info);
 #else
-    int ione = 1;
+    int nrhs = b.dim_; // solve for all the columns of b
     int ld   = ld_;
-    DPOTRS(&uplo, &dim_, &ione, data_.get(), &ld, b.data(), &dim_, &info);
+    int bld  = b.ld_;
+    DPOTRS(&uplo, &dim_, &nrhs, data_.get(), &ld, b.data(), &bld, &info);
 #endif
     if (info != 0) std::cerr << "dpotrs failed, info = " << info << std::endl;
 }
