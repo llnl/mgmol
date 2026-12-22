@@ -402,7 +402,7 @@ void ReplicatedMatrix::setRandom(const double minv, const double maxv)
 #else
     double* data = data_.get();
     for (int j = 0; j < dim_; j++)
-        for (int i = 0; i < dim_ * (int)ld_; i++)
+        for (int i = 0; i < dim_; i++)
             data[j * ld_ + i] = mat[j * dim_ + i];
 #endif
 }
@@ -896,8 +896,9 @@ double ReplicatedMatrix::norm(char ty)
 
     auto& magma_singleton = MagmaSingleton::get_magma_singleton();
 
+    const magma_int_t lwork = dim_;
     double* dwork;
-    magma_dmalloc(&dwork, dim_);
+    magma_dmalloc(&dwork, lwork);
     double norm_val = magmablas_dlange(magma_ty, dim_, dim_, data_.get(), ld_,
         dwork, lwork, magma_singleton.queue_);
 
@@ -969,14 +970,16 @@ void ReplicatedMatrix::print(std::ostream& os, const int ia, const int ja,
 
     magma_dgetmatrix(
         dim_, dim_, data_.get(), ld_, mat.data(), dim_, magma_singleton.queue_);
+    const int ld = dim_;
 #else
     const double* const mat = data_.get();
+    const int ld            = ld_;
 #endif
     if (onpe0_)
-        for (int i = ia; i < m; i++)
+        for (int i = ia; i < ia + m; i++)
         {
-            for (int j = ja; j < n; j++)
-                os << mat[i + j * dim_] << "   ";
+            for (int j = ja; j < ja + n; j++)
+                os << mat[i + j * ld] << "   ";
             os << std::endl;
         }
 }
