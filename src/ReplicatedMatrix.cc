@@ -296,19 +296,22 @@ void ReplicatedMatrix::assign(const double* const src, const int ld)
 
 void ReplicatedMatrix::add(const SquareSubMatrix<double>& mat)
 {
+    // The submatrix covers a subset of the states only (it is empty if there
+    // are no non-local projectors, for instance): add its elements at their
+    // global position
     const std::vector<int>& gid(mat.getGids());
     const int n = gid.size();
-    assert(n == dim_);
+    assert(n <= dim_);
 
-    std::vector<double> src(n * n);
+    std::vector<double> src(dim_ * dim_, 0.);
 
     for (int j = 0; j < n; j++)
     {
-        assert(gid[j] >= 0);
+        assert(gid[j] >= 0 && gid[j] < dim_);
 
         for (int i = 0; i < n; i++)
         {
-            src[i + j * n] = mat.getLocalValue(i, j);
+            src[gid[i] + gid[j] * dim_] += mat.getLocalValue(i, j);
         }
     }
 
@@ -329,7 +332,7 @@ void ReplicatedMatrix::add(const SquareSubMatrix<double>& mat)
     double* data = data_.get();
     for (int j = 0; j < dim_; j++)
         for (int i = 0; i < dim_; i++)
-            data[i + j * ld_] += src[i + j * n];
+            data[i + j * ld_] += src[i + j * dim_];
 #endif
 }
 

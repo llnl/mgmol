@@ -443,7 +443,23 @@ void KBPsiMatrixSparse::computeHvnlMatrix(
 {
     SquareSubMatrix<double> submat(computeHvnlMatrix(kbpsi2, ions));
 
-    hij.init(submat.data(), submat.ld());
+    // The submatrix only covers the states with a non-zero overlap with the
+    // projectors of this MPI task (it is empty if there are no projectors):
+    // put its elements at their global position in a full matrix
+    const int dim = hij.m();
+    std::vector<double> full(dim * dim, 0.);
+
+    const std::vector<int>& gids = submat.getGids();
+    const int n                  = submat.ld();
+    for (int j = 0; j < n; j++)
+        for (int i = 0; i < n; i++)
+        {
+            assert(gids[i] >= 0 && gids[i] < dim);
+            assert(gids[j] >= 0 && gids[j] < dim);
+            full[gids[i] + gids[j] * dim] = submat.getLocalValue(i, j);
+        }
+
+    hij.init(full.data(), dim);
 
     hij.consolidate();
 }
