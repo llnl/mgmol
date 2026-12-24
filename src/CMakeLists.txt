@@ -200,7 +200,7 @@ if(${MGMOL_WITH_LIBXC})
   target_include_directories(mgmol_src PRIVATE ${LIBXC_DIR}/include)
 endif (${MGMOL_WITH_LIBXC})
 
-install(TARGETS mgmol_src DESTINATION lib)
+install(TARGETS mgmol_src DESTINATION ${PROJECT_SOURCE_DIR}/lib)
 
 # build executable
 add_executable(mgmol-opt main.cc)
@@ -221,4 +221,4 @@ if(${MGMOL_WITH_LIBXC})
   target_link_libraries(mgmol-opt PRIVATE ${LIBXC_DIR}/lib/libxc.a)
 endif (${MGMOL_WITH_LIBXC})
 
-install(TARGETS mgmol-opt DESTINATION bin)
+install(TARGETS mgmol-opt DESTINATION ${PROJECT_SOURCE_DIR}/bin)
