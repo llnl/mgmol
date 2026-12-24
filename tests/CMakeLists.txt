@@ -112,7 +112,7 @@ set(testPower_sources
     ${CMAKE_SOURCE_DIR}/src/linear_algebra/syrk_impl.cc
     ${CMAKE_SOURCE_DIR}/src/tools/Timer.cc
     ${CMAKE_SOURCE_DIR}/src/tools/random.cc
-    ${CMAKE_SOURCE_DIR}/tests/ut_serial_main.cc)
+    ${CMAKE_SOURCE_DIR}/tests/ut_main.cc)
 if(${MGMOL_WITH_SCALAPACK})
   list(APPEND testPower_sources
       ${CMAKE_SOURCE_DIR}/src/DistMatrix/DistMatrix.cc
@@ -853,6 +853,9 @@ target_link_libraries(testDMandEnergyAndForces PRIVATE mgmol_src)
 target_link_libraries(testRestartEnergyAndForces PRIVATE mgmol_src)
 target_link_libraries(testIons PRIVATE mgmol_src)
 target_link_libraries(testRhoVhRestart mgmol_src)
+target_link_libraries(testPower PRIVATE MPI::MPI_CXX)
+target_link_libraries(testGramMatrix PRIVATE MPI::MPI_CXX)
+target_link_libraries(testDensityMatrix PRIVATE MPI::MPI_CXX)
 
 target_link_libraries(testDensityMatrix PRIVATE ${HDF5_LIBRARIES})
 
