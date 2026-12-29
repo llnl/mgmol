@@ -13,90 +13,9 @@
 #include <cmath>
 #include <iostream>
 
-#ifdef MGMOL_USE_SCALAPACK
 #include "blacs.h"
-#endif
 
 #include "MGmol_abort.h"
-
-#ifndef MGMOL_USE_SCALAPACK
-
-void Cblacs_pinfo(int* mypnum, int* nprocs)
-{
-    *mypnum = 0;
-    *nprocs = 1;
-
-    return;
-}
-
-void Cblacs_get(int icontxt, int what, int* val)
-{
-    *val = 0;
-    return;
-}
-
-void Cblacs_gridinit(int* icontxt, char order[], int nprow, int npcol)
-{
-    *icontxt = 0;
-    return;
-}
-
-void Cblacs_gridmap(int* icontxt, int* pmap, int ldpmap, int nprow, int npcol)
-{
-    pmap[0] = 0;
-
-    return;
-}
-
-void Cblacs_abort(int icontxt, int errornum) { return; }
-
-void Cblacs_gridexit(int icontxt) { return; }
-
-void Cblacs_exit(int doneflag) { return; }
-
-void Cblacs_gridinfo(
-    int icontxt, int* nprow, int* npcol, int* myprow, int* mypcol)
-{
-    *nprow  = 1;
-    *npcol  = 1;
-    *myprow = 0;
-    *mypcol = 0;
-    return;
-}
-
-int Cblacs_pnum(int icontxt, int prow, int pcol) { return 0; }
-
-void Cigesd2d(int icontxt, int m, int n, int* A, int lda, int rdest, int cdest)
-{
-    return;
-}
-
-void Cigerv2d(int icontxt, int m, int n, int* A, int lda, int rdest, int cdest)
-{
-    return;
-}
-
-void Cdgerv2d(
-    int icontxt, int m, int n, double* A, int lda, int rdest, int cdest)
-{
-    return;
-}
-
-void Cdgesd2d(
-    int icontxt, int m, int n, double* A, int lda, int rdest, int cdest)
-{
-    return;
-}
-
-void Cigamn2d(int icontxt, char scope[], char top[], int m, int n, int* A,
-    int lda, int* ra, int* ca, int rcflag, int rdest, int cdest)
-{
-    return;
-}
-
-void Cdgsum2d(int icontxt, int m, int n, double* A, int lda) { return; }
-
-#endif
 
 namespace dist_matrix
 {
