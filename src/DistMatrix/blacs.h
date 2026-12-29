@@ -33,10 +33,8 @@ extern "C"
     int blacs_pnum(int*, int*, int*);
 }
 
-#ifdef MGMOL_USE_SCALAPACK
 extern "C"
 {
-#endif
     // C interface to the BLACS
     void Cdgesd2d(int, int, int, double*, int, int, int);
     void Cdgerv2d(int, int, int, double*, int, int, int);
@@ -53,8 +51,6 @@ extern "C"
     void Cblacs_exit(int);
     int Cblacs_pnum(int, int, int);
     int Csys2blacs_handle(MPI_Comm);
-#ifdef MGMOL_USE_SCALAPACK
 }
-#endif
 
 #endif

@@ -23,22 +23,12 @@
 
 #include <mpi.h>
 
-#ifdef MGMOL_USE_SCALAPACK
 #include "blacs.h"
-#endif
 
 #include "MGmol_abort.h"
 
 namespace dist_matrix
 {
-
-#ifndef MGMOL_USE_SCALAPACK
-int NUMROC(int* a, int* b, int* c, int* d, int* e) { return *a; }
-int INDXL2G(Pint indxloc, Pint nb, Pint iproc, Pint isrcproc, Pint nprocs)
-{
-    return *indxloc;
-}
-#endif
 
 template <class T>
 DistMatrix<T>::DistMatrix(const std::string& name)
@@ -135,15 +125,10 @@ void DistMatrix<T>::resize(const int m, const int n, const int mb, const int nb)
     assert(mb > 0);
     assert(nb > 0);
 
-    m_ = m;
-    n_ = n;
-#ifdef MGMOL_USE_SCALAPACK
-    mb_ = std::min(mb, m);
-    nb_ = std::min(nb, n);
-#else
-    mb_ = m;
-    nb_ = n;
-#endif
+    m_           = m;
+    n_           = n;
+    mb_          = std::min(mb, m);
+    nb_          = std::min(nb, n);
     ictxt_       = bc_.ictxt();
     nprow_       = bc_.nprow();
     npcol_       = bc_.npcol();
@@ -282,12 +267,8 @@ double DistMatrix<T>::traceProduct(const DistMatrix<T>& x) const
         tsum = LinearAlgebraUtils<MemorySpace::Host>::MPdot(
             size_, &val_[0], &x.val_[0]);
     }
-#ifdef MGMOL_USE_SCALAPACK
     MGmol_MPI& mmpi = *(MGmol_MPI::instance());
     mmpi.allreduce(&tsum, &sum, 1, MPI_SUM);
-#else
-    sum = tsum;
-#endif
     return sum;
 }
 
@@ -327,35 +308,23 @@ void DistMatrix<T>::axpy(const double alpha, const DistMatrix<T>& x)
 template <>
 void DistMatrix<double>::identity(void)
 {
-#ifdef MGMOL_USE_SCALAPACK
     char uplo    = 'n';
     double alpha = 0.0;
     double beta  = 1.0;
     int ione     = 1;
     if (active_)
         pdlaset(&uplo, &m_, &n_, &alpha, &beta, &val_[0], &ione, &ione, desc_);
-#else
-    clear();
-    for (int i = 0; i < std::min(m_, n_); i++)
-        val_[i + mloc_ * i] = 1.0;
-#endif
 }
 
 template <>
 void DistMatrix<float>::identity(void)
 {
-#ifdef MGMOL_USE_SCALAPACK
     char uplo   = 'n';
     float alpha = 0.0;
     float beta  = 1.0;
     int ione    = 1;
     if (active_)
         pslaset(&uplo, &m_, &n_, &alpha, &beta, &val_[0], &ione, &ione, desc_);
-#else
-    clear();
-    for (int i = 0; i < std::min(m_, n_); i++)
-        val_[i + mloc_ * i] = 1.0;
-#endif
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -369,9 +338,7 @@ DistMatrix<double>& DistMatrix<double>::operator=(const DistMatrix<double>& src)
     if (src.m() != m_ || src.n() != n_)
         mgmol_abort(" DistMatrix<double>::operator=: size inconsistency");
 
-#ifdef MGMOL_USE_SCALAPACK
     if (src.mb_ == mb_ && src.nb_ == nb_ && src.bc_ == bc_)
-#endif
     {
         // simple copy
         if (active_)
@@ -388,7 +355,6 @@ DistMatrix<double>& DistMatrix<double>::operator=(const DistMatrix<double>& src)
             memcpy(&val_[0], &src.val_[0], size_ * sizeof(double));
         }
     }
-#ifdef MGMOL_USE_SCALAPACK
     else
     {
         // redistribute using function pdgemr2d
@@ -403,7 +369,6 @@ DistMatrix<double>& DistMatrix<double>::operator=(const DistMatrix<double>& src)
             &ione, &ione, desc_, &gictxt);
         pdgemr2d_tm_.stop();
     }
-#endif
     return *this;
 }
 
@@ -417,9 +382,7 @@ DistMatrix<float>& DistMatrix<float>::operator=(const DistMatrix<float>& src)
     if (src.m() != m_ || src.n() != n_)
         mgmol_abort(" DistMatrix<float>::operator=: size inconsistency");
 
-#ifdef MGMOL_USE_SCALAPACK
     if (src.mb_ == mb_ && src.nb_ == nb_ && src.bc_ == bc_)
-#endif
     {
         // simple copy
         if (active_)
@@ -436,7 +399,6 @@ DistMatrix<float>& DistMatrix<float>::operator=(const DistMatrix<float>& src)
             memcpy(&val_[0], &src.val_[0], size_ * sizeof(float));
         }
     }
-#ifdef MGMOL_USE_SCALAPACK
     else
     {
         // redistribute using function pdgemr2d
@@ -451,7 +413,6 @@ DistMatrix<float>& DistMatrix<float>::operator=(const DistMatrix<float>& src)
             &ione, &ione, desc_, &gictxt);
         pdgemr2d_tm_.stop();
     }
-#endif
     return *this;
 }
 ////////////////////////////////////////////////////////////////////////////////
@@ -468,10 +429,8 @@ DistMatrix<double>& DistMatrix<double>::assign(
     if (ib + m > m_ || jb + n > n_)
         mgmol_abort(" DistMatrix<double>::assign: size inconsistency");
 
-#ifdef MGMOL_USE_SCALAPACK
     if (src.bc_ == bc_ && src.m_ == m_ && src.n_ == n_ && src.mb_ == mb_
         && src.nb_ == nb_)
-#endif
     {
         // simple copy
         if (active_)
@@ -483,7 +442,6 @@ DistMatrix<double>& DistMatrix<double>::assign(
             }
         }
     }
-#ifdef MGMOL_USE_SCALAPACK
     else
     {
         // redistribute
@@ -498,7 +456,6 @@ DistMatrix<double>& DistMatrix<double>::assign(
         pdgemr2d(&m, &n, src.val_.data(), &ione, &ione, src.desc(), val_.data(),
             &pib, &pjb, desc_, &gictxt);
     }
-#endif
     return *this;
 }
 
@@ -514,10 +471,8 @@ DistMatrix<float>& DistMatrix<float>::assign(
     if (ib + m > m_ || jb + n > n_)
         mgmol_abort(" DistMatrix<float>::assign: size inconsistency");
 
-#ifdef MGMOL_USE_SCALAPACK
     if (src.bc_ == bc_ && src.m_ == m_ && src.n_ == n_ && src.mb_ == mb_
         && src.nb_ == nb_)
-#endif
     {
         // simple copy
         if (active_)
@@ -529,7 +484,6 @@ DistMatrix<float>& DistMatrix<float>::assign(
             }
         }
     }
-#ifdef MGMOL_USE_SCALAPACK
     else
     {
         // redistribute
@@ -544,7 +498,6 @@ DistMatrix<float>& DistMatrix<float>::assign(
         psgemr2d(&m, &n, src.val_.data(), &ione, &ione, src.desc(), val_.data(),
             &pib, &pjb, desc_, &gictxt);
     }
-#endif
     return *this;
 }
 
@@ -575,16 +528,10 @@ void DistMatrix<double>::gemv(const char transa, const double alpha,
             assert(a.n() == m_);
         }
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pdgemv(&transa, &m, &n, &alpha, &a.val_[0], &ione, &ione, a.desc(),
             &b.val_[0], &ione, &ione, b.desc(), &ione, &beta, &val_[0], &ione,
             &ione, desc_, &ione);
-#else
-        int ione            = 1;
-        DGEMV(&transa, &m, &n, &alpha, &a.val_[0], &a.lld_, &b.val_[0], &ione,
-            &beta, &val_[0], &ione);
-#endif
     }
 }
 
@@ -598,16 +545,10 @@ void DistMatrix<double>::matvec(
         char transa  = 'N';
         double alpha = 1.;
         double beta  = 0.;
-#ifdef MGMOL_USE_SCALAPACK
-        int ione = 1;
+        int ione     = 1;
         pdgemv(&transa, &m_, &n_, &alpha, &val_[0], &ione, &ione, desc(),
             &v.val_[0], &ione, &ione, v.desc(), &ione, &beta, &y.val_[0], &ione,
             &ione, y.desc_, &ione);
-#else
-        int ione = 1;
-        DGEMV(&transa, &m_, &n_, &alpha, &val_[0], &lld_, &v.val_[0], &ione,
-            &beta, &y.val_[0], &ione);
-#endif
     }
 }
 
@@ -634,16 +575,10 @@ void DistMatrix<float>::gemv(const char transa, const float alpha,
             assert(a.n() == m_);
         }
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         psgemv(&transa, &m, &n, &alpha, &a.val_[0], &ione, &ione, a.desc(),
             &b.val_[0], &ione, &ione, b.desc(), &ione, &beta, &val_[0], &ione,
             &ione, desc_, &ione);
-#else
-        int ione = 1;
-        sgemv(&transa, &m, &n, &alpha, &a.val_[0], &a.lld_, &b.val_[0], &ione,
-            &beta, &val_[0], &ione);
-#endif
     }
 }
 
@@ -658,16 +593,10 @@ void DistMatrix<double>::symv(const char uplo, const double alpha,
     {
         assert(a.n() == m_);
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pdsymv(&uplo, &m_, &alpha, &a.val_[0], &ione, &ione, a.desc(),
             &b.val_[0], &ione, &ione, b.desc(), &ione, &beta, &val_[0], &ione,
             &ione, desc_, &ione);
-#else
-        int ione = 1;
-        DSYMV(&uplo, &m_, &alpha, &a.val_[0], &a.lld_, &b.val_[0], &ione, &beta,
-            &val_[0], &ione);
-#endif
     }
 }
 
@@ -682,16 +611,10 @@ void DistMatrix<float>::symv(const char uplo, const float alpha,
     {
         assert(a.n() == m_);
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pssymv(&uplo, &m_, &alpha, &a.val_[0], &ione, &ione, a.desc(),
             &b.val_[0], &ione, &ione, b.desc(), &ione, &beta, &val_[0], &ione,
             &ione, desc_, &ione);
-#else
-        int ione = 1;
-        ssymv(&uplo, &m_, &alpha, &a.val_[0], &a.lld_, &b.val_[0], &ione, &beta,
-            &val_[0], &ione);
-#endif
     }
 }
 
@@ -733,15 +656,10 @@ void DistMatrix<double>::gemm(const char transa, const char transb,
             assert(k == b.n());
         }
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pdgemm(&transa, &transb, &m, &n, &k, &alpha, &a.val_[0], &ione, &ione,
             a.desc(), &b.val_[0], &ione, &ione, b.desc(), &beta, &val_[0],
             &ione, &ione, desc_);
-#else
-        dgemm(&transa, &transb, &m, &n, &k, &alpha, &a.val_[0], &a.lld_,
-            &b.val_[0], &b.lld_, &beta, &val_[0], &lld_);
-#endif
     }
 }
 
@@ -779,15 +697,10 @@ void DistMatrix<float>::gemm(const char transa, const char transb,
             assert(k == b.n());
         }
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         psgemm(&transa, &transb, &m, &n, &k, &alpha, &a.val_[0], &ione, &ione,
             a.desc(), &b.val_[0], &ione, &ione, b.desc(), &beta, &val_[0],
             &ione, &ione, desc_);
-#else
-        sgemm(&transa, &transb, &m, &n, &k, &alpha, &a.val_[0], &a.lld_,
-            &b.val_[0], &b.lld_, &beta, &val_[0], &lld_);
-#endif
     }
 }
 ////////////////////////////////////////////////////////////////////////////////
@@ -820,15 +733,10 @@ void DistMatrix<double>::symm(const char side, const char uplo,
             assert(a.m() == b.n());
         }
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pdsymm(&side, &uplo, &m_, &n_, &alpha, &a.val_[0], &ione, &ione,
             a.desc(), &b.val_[0], &ione, &ione, b.desc(), &beta, &val_[0],
             &ione, &ione, desc_);
-#else
-        dsymm(&side, &uplo, &m_, &n_, &alpha, &a.val_[0], &a.lld_, &b.val_[0],
-            &b.lld_, &beta, &val_[0], &lld_);
-#endif
     }
 }
 
@@ -856,15 +764,10 @@ void DistMatrix<float>::symm(const char side, const char uplo,
             assert(a.m() == b.n());
         }
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pssymm(&side, &uplo, &m_, &n_, &alpha, &a.val_[0], &ione, &ione,
             a.desc(), &b.val_[0], &ione, &ione, b.desc(), &beta, &val_[0],
             &ione, &ione, desc_);
-#else
-        ssymm(&side, &uplo, &m_, &n_, &alpha, &a.val_[0], &a.lld_, &b.val_[0],
-            &b.lld_, &beta, &val_[0], &lld_);
-#endif
     }
 }
 
@@ -893,14 +796,9 @@ void DistMatrix<double>::trmm(const char side, const char uplo,
         {
             assert(a.n_ == n_);
         }
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pdtrmm(&side, &uplo, &trans, &diag, &m_, &n_, &alpha, &a.val_[0], &ione,
             &ione, a.desc_, &val_[0], &ione, &ione, desc_);
-#else
-        dtrmm(&side, &uplo, &trans, &diag, &m_, &n_, &alpha, &a.val_[0], &a.m_,
-            &val_[0], &m_);
-#endif
     }
 }
 
@@ -919,14 +817,9 @@ void DistMatrix<float>::trmm(const char side, const char uplo, const char trans,
         {
             assert(a.n_ == n_);
         }
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pstrmm(&side, &uplo, &trans, &diag, &m_, &n_, &alpha, &a.val_[0], &ione,
             &ione, a.desc_, &val_[0], &ione, &ione, desc_);
-#else
-        strmm(&side, &uplo, &trans, &diag, &m_, &n_, &alpha, &a.val_[0], &a.m_,
-            &val_[0], &m_);
-#endif
     }
 }
 ////////////////////////////////////////////////////////////////////////////////
@@ -958,14 +851,9 @@ void DistMatrix<double>::trsm(const char side, const char uplo,
         {
             assert(a.n_ == n_);
         }
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pdtrsm(&side, &uplo, &trans, &diag, &m_, &n_, &alpha, &a.val_[0], &ione,
             &ione, a.desc_, &val_[0], &ione, &ione, desc_);
-#else
-        dtrsm(&side, &uplo, &trans, &diag, &m_, &n_, &alpha, &a.val_[0], &a.m_,
-            &val_[0], &m_);
-#endif
     }
 }
 
@@ -984,14 +872,9 @@ void DistMatrix<float>::trsm(const char side, const char uplo, const char trans,
         {
             assert(a.n_ == n_);
         }
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pstrsm(&side, &uplo, &trans, &diag, &m_, &n_, &alpha, &a.val_[0], &ione,
             &ione, a.desc_, &val_[0], &ione, &ione, desc_);
-#else
-        strsm(&side, &uplo, &trans, &diag, &m_, &n_, &alpha, &a.val_[0], &a.m_,
-            &val_[0], &m_);
-#endif
     }
 }
 ////////////////////////////////////////////////////////////////////////////////
@@ -1009,14 +892,9 @@ void DistMatrix<double>::trtrs(const char uplo, const char trans,
     {
         assert(m_ == n_);
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pdtrtrs(&uplo, &trans, &diag, &m_, &b.n_, &val_[0], &ione, &ione, desc_,
             &b.val_[0], &ione, &ione, b.desc_, &info);
-#else
-        dtrtrs(&uplo, &trans, &diag, &m_, &b.n_, &val_[0], &m_, &b.val_[0],
-            &b.m_, &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -1034,14 +912,9 @@ void DistMatrix<float>::trtrs(const char uplo, const char trans,
     {
         assert(m_ == n_);
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pstrtrs(&uplo, &trans, &diag, &m_, &b.n_, &val_[0], &ione, &ione, desc_,
             &b.val_[0], &ione, &ione, b.desc_, &info);
-#else
-        strtrs(&uplo, &trans, &diag, &m_, &b.n_, &val_[0], &m_, &b.val_[0],
-            &b.m_, &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -1063,12 +936,8 @@ int DistMatrix<double>::potrf(char uplo)
     {
         assert(m_ == n_);
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pdpotrf(&uplo, &m_, val_.data(), &ione, &ione, desc_, &info);
-#else
-        dpotrf(&uplo, &m_, val_.data(), &m_, &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -1091,12 +960,8 @@ int DistMatrix<float>::potrf(char uplo)
     {
         assert(m_ == n_);
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pspotrf(&uplo, &m_, &val_[0], &ione, &ione, desc_, &info);
-#else
-        spotrf(&uplo, &m_, &val_[0], &m_, &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -1118,14 +983,9 @@ void DistMatrix<double>::getrf(std::vector<int>& ipiv)
     int info;
     if (active_)
     {
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         ipiv.resize(mb_ + mloc_);
         pdgetrf(&m_, &n_, &val_[0], &ione, &ione, desc_, &ipiv[0], &info);
-#else
-        ipiv.resize(n_);
-        dgetrf(&m_, &n_, &val_[0], &m_, &ipiv[0], &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -1140,14 +1000,9 @@ void DistMatrix<float>::getrf(std::vector<int>& ipiv)
     int info;
     if (active_)
     {
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         ipiv.resize(mb_ + mloc_);
         psgetrf(&m_, &n_, &val_[0], &ione, &ione, desc_, &ipiv[0], &info);
-#else
-        ipiv.resize(n_);
-        sgetrf(&m_, &n_, &val_[0], &m_, &ipiv[0], &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -1169,13 +1024,9 @@ void DistMatrix<double>::potrs(char uplo, DistMatrix<double>& b)
         assert(m_ == n_);
         assert(b.m_ == m_);
         assert(b.n_ <= n_);
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pdpotrs(&uplo, &m_, &b.n_, &val_[0], &ione, &ione, desc_, &b.val_[0],
             &ione, &ione, b.desc_, &info);
-#else
-        dpotrs(&uplo, &m_, &b.n_, &val_[0], &m_, &b.val_[0], &b.m_, &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -1193,13 +1044,9 @@ void DistMatrix<float>::potrs(char uplo, DistMatrix<float>& b)
         assert(m_ == n_);
         assert(b.m_ == m_);
         assert(b.n_ <= n_);
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pspotrs(&uplo, &m_, &b.n_, &val_[0], &ione, &ione, desc_, &b.val_[0],
             &ione, &ione, b.desc_, &info);
-#else
-        spotrs(&uplo, &m_, &b.n_, &val_[0], &m_, &b.val_[0], &b.m_, &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -1221,16 +1068,10 @@ void DistMatrix<double>::getrs(
         assert(m_ == n_);
         assert(b.m_ == m_);
         assert(b.n_ <= n_);
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         assert((int)ipiv.size() == (mb_ + mloc_));
         pdgetrs(&trans, &m_, &b.n_, &val_[0], &ione, &ione, desc_, &ipiv[0],
             &b.val_[0], &ione, &ione, b.desc_, &info);
-#else
-        assert((int)ipiv.size() == m_);
-        dgetrs(&trans, &m_, &b.n_, &val_[0], &m_, &ipiv[0], &b.val_[0], &b.m_,
-            &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -1249,16 +1090,10 @@ void DistMatrix<float>::getrs(
         assert(m_ == n_);
         assert(b.m_ == m_);
         assert(b.n_ <= n_);
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         assert((int)ipiv.size() == (mb_ + mloc_));
         psgetrs(&trans, &m_, &b.n_, &val_[0], &ione, &ione, desc_, &ipiv[0],
             &b.val_[0], &ione, &ione, b.desc_, &info);
-#else
-        assert((int)ipiv.size() == m_);
-        sgetrs(&trans, &m_, &b.n_, &val_[0], &m_, &ipiv[0], &b.val_[0], &b.m_,
-            &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -1281,12 +1116,8 @@ int DistMatrix<double>::potri(char uplo)
     {
         assert(m_ == n_);
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pdpotri(&uplo, &m_, &val_[0], &ione, &ione, desc_, &info);
-#else
-        dpotri(&uplo, &m_, &val_[0], &m_, &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -1308,12 +1139,8 @@ int DistMatrix<float>::potri(char uplo)
     {
         assert(m_ == n_);
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pspotri(&uplo, &m_, &val_[0], &ione, &ione, desc_, &info);
-#else
-        spotri(&uplo, &m_, &val_[0], &m_, &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -1336,12 +1163,8 @@ int DistMatrix<double>::trtri(char uplo, char diag)
     {
         assert(m_ == n_);
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pdtrtri(&uplo, &diag, &m_, &val_[0], &ione, &ione, desc_, &info);
-#else
-        dtrtri(&uplo, &diag, &m_, &val_[0], &m_, &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -1369,7 +1192,6 @@ double DistMatrix<double>::norm(char ty)
     double norm_val = 1.;
     if (active_)
     {
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         if (ty == 'I' || ty == 'i') lwork = mloc_;
         if (ty == '1') lwork = nloc_;
@@ -1378,11 +1200,6 @@ double DistMatrix<double>::norm(char ty)
 
         norm_val
             = pdlange(&ty, &m_, &n_, &val_[0], &ione, &ione, desc_, &work[0]);
-#else
-        if (ty == 'I' || ty == 'i') lwork = m_;
-        std::vector<double> work(lwork);
-        norm_val = dlange(&ty, &m_, &n_, &val_[0], &m_, &work[0]);
-#endif
     }
     MPI_Bcast(&norm_val, 1, MPI_DOUBLE, 0, comm_global_);
     return norm_val;
@@ -1395,7 +1212,6 @@ double DistMatrix<float>::norm(char ty)
     float norm_val = 1.;
     if (active_)
     {
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         if (ty == 'I' || ty == 'i') lwork = mloc_;
         if (ty == '1') lwork = nloc_;
@@ -1404,11 +1220,6 @@ double DistMatrix<float>::norm(char ty)
 
         norm_val = (double)pslange(
             &ty, &m_, &n_, &val_[0], &ione, &ione, desc_, &work[0]);
-#else
-        if (ty == 'I' || ty == 'i') lwork = m_;
-        std::vector<float> work(lwork);
-        norm_val = (double)slange(&ty, &m_, &n_, &val_[0], &m_, &work[0]);
-#endif
     }
     MPI_Bcast(&norm_val, 1, MPI_FLOAT, 0, comm_global_);
     return norm_val;
@@ -1430,7 +1241,6 @@ double DistMatrix<double>::pocon(char uplo, double anorm)
     {
         assert(m_ == n_);
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione   = 1;
         int lwork  = 2 * mloc_ + 3 * nloc_ + nb_ * std::min(npcol_, nprow_);
         lwork      = std::max(lwork, 1);
@@ -1451,12 +1261,6 @@ double DistMatrix<double>::pocon(char uplo, double anorm)
             std::cerr << "liwork=" << liwork << ", but should be at least "
                       << iwork[0] << std::endl;
         }
-#else
-        std::vector<double> work(3 * m_);
-        std::vector<int> iwork(m_);
-        dpocon(&uplo, &m_, &val_[0], &m_, &anorm, &rcond, work.data(),
-            iwork.data(), &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -1475,7 +1279,6 @@ double DistMatrix<float>::pocon(char uplo, float anorm)
     {
         assert(m_ == n_);
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione   = 1;
         int lwork  = 2 * mloc_ + 3 * nloc_ + nb_ * std::min(npcol_, nprow_);
         lwork      = std::max(lwork, 1);
@@ -1496,12 +1299,6 @@ double DistMatrix<float>::pocon(char uplo, float anorm)
             std::cerr << "liwork=" << liwork << ", but should be at least "
                       << iwork[0] << std::endl;
         }
-#else
-        std::vector<float> work(3 * m_);
-        std::vector<int> iwork(m_);
-        spocon(&uplo, &m_, &val_[0], &m_, &anorm, &rcond, work.data(),
-            iwork.data(), &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -1536,14 +1333,9 @@ void DistMatrix<double>::syrk(
             k = a.m();
         }
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pdsyrk(&uplo, &trans, &n, &k, &alpha, &a.val_[0], &ione, &ione,
             a.desc(), &beta, &val_[0], &ione, &ione, desc_);
-#else
-        dsyrk(&uplo, &trans, &n, &k, &alpha, &a.val_[0], &a.m_, &beta, &val_[0],
-            &m_);
-#endif
     }
 }
 
@@ -1568,14 +1360,9 @@ void DistMatrix<float>::syrk(
             k = a.m();
         }
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pssyrk(&uplo, &trans, &n, &k, &alpha, &a.val_[0], &ione, &ione,
             a.desc(), &beta, &val_[0], &ione, &ione, desc_);
-#else
-        ssyrk(&uplo, &trans, &n, &k, &alpha, &a.val_[0], &a.m_, &beta, &val_[0],
-            &m_);
-#endif
     }
 }
 ////////////////////////////////////////////////////////////////////////////////
@@ -1587,7 +1374,6 @@ template <>
 void DistMatrix<double>::getsub(
     const DistMatrix<double>& a, int m, int n, int ia, int ja)
 {
-#ifdef MGMOL_USE_SCALAPACK
     int iap = ia + 1;
     int jap = ja + 1;
     assert(n <= n_);
@@ -1600,18 +1386,12 @@ void DistMatrix<double>::getsub(
     // int gictxt = ictxt_;
     pdgemr2d(&m, &n, a.val_.data(), &iap, &jap, a.desc_, val_.data(), &ione,
         &ione, desc_, &gictxt);
-#else
-    for (int j = 0; j < n; j++)
-        for (int i = 0; i < m; i++)
-            val_[i + j * m_] = a.val_[(i + ia) + (j + ja) * a.m()];
-#endif
 }
 
 template <>
 void DistMatrix<float>::getsub(
     const DistMatrix<float>& a, int m, int n, int ia, int ja)
 {
-#ifdef MGMOL_USE_SCALAPACK
     int iap = ia + 1;
     int jap = ja + 1;
     assert(n <= n_);
@@ -1624,18 +1404,12 @@ void DistMatrix<float>::getsub(
     // int gictxt = ictxt_;
     psgemr2d(&m, &n, a.val_.data(), &iap, &jap, a.desc_, val_.data(), &ione,
         &ione, desc_, &gictxt);
-#else
-    for (int j = 0; j < n; j++)
-        for (int i = 0; i < m; i++)
-            val_[i + j * m_] = a.val_[(i + ia) + (j + ja) * a.m()];
-#endif
 }
 ////////////////////////////////////////////////////////////////////////////////
 template <>
 void DistMatrix<int>::getsub(
     const DistMatrix<int>& a, int m, int n, int ia, int ja)
 {
-#ifdef MGMOL_USE_SCALAPACK
     int iap = ia + 1;
     int jap = ja + 1;
     assert(n <= n_);
@@ -1647,11 +1421,6 @@ void DistMatrix<int>::getsub(
     int gictxt = bc.ictxt();
     pigemr2d(&m, &n, a.val_.data(), &iap, &jap, a.desc(), val_.data(), &ione,
         &ione, desc_, &gictxt);
-#else
-    for (int j = 0; j < n; j++)
-        for (int i = 0; i < m; i++)
-            val_[i + j * m_] = a.val_[(i + ia) + (j + ja) * a.m()];
-#endif
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -1669,21 +1438,9 @@ void DistMatrix<double>::transpose(
         assert(a.m() == n_);
         assert(a.n() == m_);
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pdtran(&m_, &n_, &alpha, &a.val_[0], &ione, &ione, a.desc(), &beta,
             &val_[0], &ione, &ione, desc_);
-#else
-        scal(beta);
-        for (int i = 0; i < m_; i++)
-            for (int j = 0; j < i; j++)
-            {
-                val_[i * m_ + j] += alpha * a.val_[j * m_ + i];
-                val_[j * m_ + i] += alpha * a.val_[i * m_ + j];
-            }
-        for (int i = 0; i < m_; i++)
-            val_[i * m_ + i] += alpha * a.val_[i * m_ + i];
-#endif
     }
 }
 
@@ -1698,21 +1455,9 @@ void DistMatrix<float>::transpose(
         assert(a.m() == n_);
         assert(a.n() == m_);
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         pstran(&m_, &n_, &alpha, &a.val_[0], &ione, &ione, a.desc(), &beta,
             &val_[0], &ione, &ione, desc_);
-#else
-        scal(beta);
-        for (int i = 0; i < m_; i++)
-            for (int j = 0; j < i; j++)
-            {
-                val_[i * m_ + j] += alpha * a.val_[j * m_ + i];
-                val_[j * m_ + i] += alpha * a.val_[i * m_ + j];
-            }
-        for (int i = 0; i < m_; i++)
-            val_[i * m_ + i] += alpha * a.val_[i * m_ + i];
-#endif
     }
 }
 
@@ -1843,11 +1588,7 @@ double DistMatrix<T>::sumProdElements(const DistMatrix<T>& a) const
     }
 
     double sum = 0.;
-#ifdef MGMOL_USE_SCALAPACK
     MPI_Allreduce(&tsum, &sum, 1, MPI_DOUBLE, MPI_SUM, comm_global_);
-#else
-    sum = tsum;
-#endif
     return sum;
 }
 
@@ -1880,7 +1621,6 @@ DistMatrix<T>::DistMatrix(const std::string& name, const BlacsContext& bc,
 template <>
 void DistMatrix<double>::initFromReplicated(double* const src, const int lda)
 {
-#ifdef MGMOL_USE_SCALAPACK
     // all the nodes send data
     const int rev = 1;
     const int ii  = 1;
@@ -1888,9 +1628,6 @@ void DistMatrix<double>::initFromReplicated(double* const src, const int lda)
     const int i   = 1;
     if (active_)
         pdlacp3(&m_, &i, val_.data(), desc_, src, &lda, &ii, &jj, &rev);
-#else
-    memcpy(&val_[0], src, lda * n_ * sizeof(double));
-#endif
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -1905,7 +1642,6 @@ void DistMatrix<double>::allgather(double* const a, const int lda) const
 
     assert(m_ == n_);
 
-#ifdef MGMOL_USE_SCALAPACK
     // all the nodes receive the data
     const int ii  = -1;
     const int jj  = -1;
@@ -1940,10 +1676,6 @@ void DistMatrix<double>::allgather(double* const a, const int lda) const
                 << "DistMatrix<T>::allgather: MPI Send/Recv failed for PE "
                 << mype << std::endl;
     }
-#else
-    memcpy(a, &val_[0], lda * n_ * sizeof(double));
-
-#endif
     allgather_tm_.stop();
 }
 
@@ -1954,7 +1686,6 @@ void DistMatrix<float>::allgather(float* const a, const int lda) const
 
     assert(m_ == n_);
 
-#ifdef MGMOL_USE_SCALAPACK
     const int ii  = -1;
     const int jj  = -1;
     const int rev = 0;
@@ -1987,10 +1718,6 @@ void DistMatrix<float>::allgather(float* const a, const int lda) const
                 << "DistMatrix<T>::allgather: MPI Send/Recv failed for PE "
                 << mype << std::endl;
     }
-#else
-    memcpy(a, &val_[0], lda * n_ * sizeof(float));
-
-#endif
     allgather_tm_.stop();
 }
 ////////////////////////////////////////////////////////////////////////////////
@@ -2085,14 +1812,8 @@ double DistMatrix<double>::trace(void) const
 
     if (active_)
     {
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         trace    = pdlatra(&n_, &val_[0], &ione, &ione, desc_);
-#else
-        int inc = m_ + 1;
-        for (int i = 0; i < n_; i++)
-            trace += val_[i * inc];
-#endif
     }
 
     MPI_Bcast(&trace, 1, MPI_DOUBLE, 0, comm_global_);
@@ -2107,14 +1828,8 @@ double DistMatrix<float>::trace(void) const
 
     if (active_)
     {
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         trace    = (double)pslatra(&n_, &val_[0], &ione, &ione, desc_);
-#else
-        int inc = m_ + 1;
-        for (int i = 0; i < n_; i++)
-            trace += val_[i * inc];
-#endif
     }
 
     MPI_Bcast(&trace, 1, MPI_DOUBLE, 0, comm_global_);
@@ -2138,14 +1853,10 @@ void DistMatrix<double>::sygst(
     {
         assert(m_ == n_);
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         double scale;
         pdsygst(&itype, &uplo, &m_, &val_[0], &ione, &ione, desc_, &b.val_[0],
             &ione, &ione, b.desc_, &scale, &info);
-#else
-        dsygst(&itype, &uplo, &m_, &val_[0], &m_, &b.val_[0], &b.m_, &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -2162,14 +1873,10 @@ void DistMatrix<float>::sygst(int itype, char uplo, const DistMatrix<float>& b)
     {
         assert(m_ == n_);
 
-#ifdef MGMOL_USE_SCALAPACK
         int ione = 1;
         float scale;
         pssygst(&itype, &uplo, &m_, &val_[0], &ione, &ione, desc_, &b.val_[0],
             &ione, &ione, b.desc_, &scale, &info);
-#else
-        ssygst(&itype, &uplo, &m_, &val_[0], &m_, &b.val_[0], &b.m_, &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR("sygst, info=" << info);
@@ -2186,7 +1893,6 @@ void DistMatrix<double>::syev(
     {
         assert(m_ == n_);
 
-#ifdef MGMOL_USE_SCALAPACK
         assert(mb_ > 1);
         int ione = 1, izero = 0;
         int nn    = std::max(mb_, m_);
@@ -2196,13 +1902,6 @@ void DistMatrix<double>::syev(
         std::vector<double> work(lwork);
         pdsyev(&jobz, &uplo, &m_, &val_[0], &ione, &ione, desc_, &w[0],
             &z.val_[0], &ione, &ione, z.desc_, work.data(), &lwork, &info);
-#else
-        int lwork = 3 * m_;
-        std::vector<double> work(lwork);
-        z = *this;
-        dsyev(&jobz, &uplo, &m_, &z.val_[0], &m_, &w[0], work.data(), &lwork,
-            &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -2210,9 +1909,7 @@ void DistMatrix<double>::syev(
         }
     }
 
-#ifdef MGMOL_USE_SCALAPACK
     MPI_Bcast(&w[0], m_, MPI_DOUBLE, 0, comm_global_);
-#endif
 }
 
 template <>
@@ -2224,7 +1921,6 @@ void DistMatrix<float>::syev(
     {
         assert(m_ == n_);
 
-#ifdef MGMOL_USE_SCALAPACK
         assert(mb_ > 1);
         int ione = 1, izero = 0;
         int nn    = std::max(mb_, m_);
@@ -2234,13 +1930,6 @@ void DistMatrix<float>::syev(
         std::vector<float> work(lwork);
         pssyev(&jobz, &uplo, &m_, &val_[0], &ione, &ione, desc_, &w[0],
             &z.val_[0], &ione, &ione, z.desc_, work.data(), &lwork, &info);
-#else
-        int lwork = 3 * m_;
-        std::vector<float> work(lwork);
-        z = *this;
-        ssyev(&jobz, &uplo, &m_, &z.val_[0], &m_, &w[0], work.data(), &lwork,
-            &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -2248,9 +1937,7 @@ void DistMatrix<float>::syev(
         }
     }
 
-#ifdef MGMOL_USE_SCALAPACK
     MPI_Bcast(&w[0], m_, MPI_FLOAT, 0, comm_global_);
-#endif
 }
 ////////////////////////////////////////////////////////////////////////////////
 // compute SVD of this as u * sigma * vt
@@ -2265,7 +1952,6 @@ void DistMatrix<double>::gesvd(char jobu, char jobvt, std::vector<double>& s,
 
         int lwork = -1;
         double qwork[1];
-#ifdef MGMOL_USE_SCALAPACK
         assert(mb_ > 1);
         int ione = 1;
         pdgesvd(&jobu, &jobvt, &m_, &n_, &val_[0], &ione, &ione, desc_, &s[0],
@@ -2276,13 +1962,6 @@ void DistMatrix<double>::gesvd(char jobu, char jobvt, std::vector<double>& s,
         pdgesvd(&jobu, &jobvt, &m_, &n_, &val_[0], &ione, &ione, desc_, &s[0],
             &u.val_[0], &ione, &ione, u.desc_, &vt.val_[0], &ione, &ione,
             vt.desc_, work.data(), &lwork, &info);
-#else
-        dgesvd(&jobu, &jobvt, &m_, &n_, &val_[0], &m_, &s[0], &u.val_[0], &m_,
-            &vt.val_[0], &n_, qwork, &lwork, &info);
-        lwork = qwork[0];
-        dgesvd(&jobu, &jobvt, &m_, &n_, &val_[0], &m_, &s[0], &u.val_[0], &m_,
-            &vt.val_[0], &n_, qwork, &lwork, &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -2290,10 +1969,8 @@ void DistMatrix<double>::gesvd(char jobu, char jobvt, std::vector<double>& s,
         }
     }
 
-#ifdef MGMOL_USE_SCALAPACK
     int m = std::min(m_, n_);
     MPI_Bcast(&s[0], m, MPI_DOUBLE, 0, comm_global_);
-#endif
 }
 
 template <>
@@ -2305,7 +1982,6 @@ void DistMatrix<float>::gesvd(char jobu, char jobvt, std::vector<float>& s,
     {
         assert(m_ == n_);
 
-#ifdef MGMOL_USE_SCALAPACK
         assert(mb_ > 1);
         int ione  = 1;
         int lwork = -1;
@@ -2318,15 +1994,6 @@ void DistMatrix<float>::gesvd(char jobu, char jobvt, std::vector<float>& s,
         psgesvd(&jobu, &jobvt, &m_, &n_, &val_[0], &ione, &ione, desc_, &s[0],
             &u.val_[0], &ione, &ione, u.desc_, &vt.val_[0], &ione, &ione,
             vt.desc_, work.data(), &lwork, &info);
-#else
-        int lwork = -1;
-        float qwork[1];
-        sgesvd(&jobu, &jobvt, &m_, &n_, &val_[0], &m_, &s[0], &u.val_[0], &m_,
-            &vt.val_[0], &n_, qwork, &lwork, &info);
-        lwork = qwork[0];
-        sgesvd(&jobu, &jobvt, &m_, &n_, &val_[0], &m_, &s[0], &u.val_[0], &m_,
-            &vt.val_[0], &n_, qwork, &lwork, &info);
-#endif
         if (info != 0)
         {
             MGMOL_DISTMATRIX_ERROR(
@@ -2334,10 +2001,8 @@ void DistMatrix<float>::gesvd(char jobu, char jobvt, std::vector<float>& s,
         }
     }
 
-#ifdef MGMOL_USE_SCALAPACK
     int m = std::min(m_, n_);
     MPI_Bcast(&s[0], m, MPI_FLOAT, 0, comm_global_);
-#endif
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -2364,9 +2029,8 @@ void DistMatrix<T>::sygv(char /*jobz*/, char uplo, const char fac,
 template <>
 int DistMatrix<double>::iamax(const int j, double& val)
 {
-    int indx = -1;
-    int incx = 1;
-#ifdef MGMOL_USE_SCALAPACK
+    int indx        = -1;
+    int incx        = 1;
     int ix          = 1;
     int jx          = y(j) + 1; // C to fortran
     int proc_col    = pc(j);
@@ -2381,19 +2045,14 @@ int DistMatrix<double>::iamax(const int j, double& val)
     int proot = proc_col;
     MPI_Bcast(&indx, 1, MPI_INT, proot, comm_global_);
     MPI_Bcast(&val, 1, MPI_DOUBLE, proot, comm_global_);
-#else
-    indx     = idamax(&m_, &val_[0] + m_ * j, &incx) - 1;
-    val      = val_[m_ * j + indx];
-#endif
     return indx;
 }
 
 template <>
 int DistMatrix<float>::iamax(const int j, float& val)
 {
-    int indx = -1;
-    int incx = 1;
-#ifdef MGMOL_USE_SCALAPACK
+    int indx        = -1;
+    int incx        = 1;
     int ix          = 1;
     int jx          = y(j) + 1; // C to fortran
     int proc_col    = pc(j);
@@ -2408,10 +2067,6 @@ int DistMatrix<float>::iamax(const int j, float& val)
     int proot = proc_col;
     MPI_Bcast(&indx, 1, MPI_INT, proot, comm_global_);
     MPI_Bcast(&val, 1, MPI_FLOAT, proot, comm_global_);
-#else
-    indx     = isamax(&m_, &val_[0] + m_ * j, &incx) - 1;
-    val      = val_[m_ * j + indx];
-#endif
     return indx;
 }
 ////////////////////////////////////////////////////////////////////////////////
@@ -2419,7 +2074,6 @@ template <>
 void DistMatrix<double>::swapColumns(const int j1, const int j2)
 {
     if (j1 == j2) return;
-#ifdef MGMOL_USE_SCALAPACK
     int jx   = j1 + 1; // C to Fortran
     int jy   = j2 + 1; // C to Fortran
     int ione = 1;
@@ -2427,17 +2081,12 @@ void DistMatrix<double>::swapColumns(const int j1, const int j2)
     if (active_)
         pdswap(&m_, &val_[0], &ione, &jx, desc_, &inc, &val_[0], &ione, &jy,
             desc_, &inc);
-#else
-    int ione = 1;
-    dswap(&m_, &val_[0] + m_ * j1, &ione, &val_[0] + m_ * j2, &ione);
-#endif
 }
 
 template <>
 void DistMatrix<float>::swapColumns(const int j1, const int j2)
 {
     if (j1 == j2) return;
-#ifdef MGMOL_USE_SCALAPACK
     int jx   = j1 + 1; // C to Fortran
     int jy   = j2 + 1; // C to Fortran
     int ione = 1;
@@ -2445,10 +2094,6 @@ void DistMatrix<float>::swapColumns(const int j1, const int j2)
     if (active_)
         psswap(&m_, &val_[0], &ione, &jx, desc_, &inc, &val_[0], &ione, &jy,
             desc_, &inc);
-#else
-    int ione = 1;
-    sswap(&m_, &val_[0] + m_ * j1, &ione, &val_[0] + m_ * j2, &ione);
-#endif
 }
 ////////////////////////////////////////////////////////////////////////////////
 template <class T>
