@@ -15,24 +15,17 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 #include "LDAFunctional.h"
-#include "Control.h"
 #include "MGmol_MPI.h"
 #include "mputils.h"
 
 #include <cassert>
 #include <cmath>
 #include <iostream>
-#include <vector>
-using namespace std;
 
 const double onethird   = 1. / 3.;
 const double twothird   = 2. / 3.;
 const double fourthird  = 4. / 3.;
 const double sevensixth = 7. / 6.;
-
-#ifdef CRAY_T3E
-double cbrt(double alpha) { return pow(alpha, 0.3333333333333333333333333); }
-#endif
 
 void LDAFunctional::computeXC(void)
 {
@@ -54,7 +47,7 @@ void LDAFunctional::computeXC(void)
         assert(pexc_ != nullptr);
         assert(pvxc1_up_ != nullptr);
         assert(pvxc1_dn_ != nullptr);
-        const double fz_prefac  = 1.0 / (cbrt(2.0) * 2.0 - 2.0);
+        const double fz_prefac  = 1.0 / (std::cbrt(2.0) * 2.0 - 2.0);
         const double dfz_prefac = (fourthird)*fz_prefac;
         for (int ir = 0; ir < np_; ir++)
         {
@@ -72,8 +65,8 @@ void LDAFunctional::computeXC(void)
 
                 double zp1    = 1.0 + zeta;
                 double zm1    = 1.0 - zeta;
-                double zp1_13 = cbrt(zp1);
-                double zm1_13 = cbrt(zm1);
+                double zp1_13 = std::cbrt(zp1);
+                double zm1_13 = std::cbrt(zm1);
                 double fz     = fz_prefac * (zp1_13 * zp1 + zm1_13 * zm1 - 2.0);
                 double dfz    = dfz_prefac * (zp1_13 - zm1_13);
 
@@ -119,7 +112,7 @@ double LDAFunctional::computeRhoDotExc() const
     int rc          = mmpi.allreduce(&exc, &sum, 1, MPI_SUM);
     if (rc != MPI_SUCCESS)
     {
-        (*MPIdata::sout) << "MPI_Allreduce double sum failed!!!" << endl;
+        std::cerr << "MPI_Allreduce double sum failed!!!" << std::endl;
         mmpi.abort();
     }
     exc = (POTDTYPE)sum;
@@ -155,7 +148,7 @@ void LDAFunctional::xc_unpolarized(
 
     if (rh > 0.0)
     {
-        const double ro13 = cbrt(rh);
+        const double ro13 = std::cbrt(rh);
         const double rs   = c1 / ro13;
 
         // Next line : exchange part in Hartree units
@@ -223,7 +216,7 @@ void LDAFunctional::xc_polarized(const RHODTYPE rh, POTDTYPE& ee, POTDTYPE& vv)
 
     if (rh > 0.0)
     {
-        double ro13 = cbrt(rh);
+        double ro13 = std::cbrt(rh);
         double rs   = c1 / ro13;
 
         double ex = 0.0, vx = 0.0, ec = 0.0, vc = 0.0;
