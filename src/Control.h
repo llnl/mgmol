@@ -290,8 +290,6 @@ public:
     void sync(void);
     void adjust();
     int checkState();
-    void readRestartInfo(std::ifstream* tfile);
-    int readThermostatInfo(std::ifstream* tfile);
     void printThermostatInfo(std::ostream& os) const;
     void setNumst(const short myspin, const int nval);
     void setNumIons(const int num_ions);
@@ -608,7 +606,6 @@ public:
     float reducedCutRadius() const { return 0.5 * cut_radius; }
     std::vector<Species>& getSpecies() { return sp_; }
     void setSpecies(Potentials& pot);
-    void readPotFilenames(std::ifstream* tfile);
     void registerPotentials(Potentials& pot);
 
     bool isSpreadFunctionalActive() { return (spread_penalty_alpha_ > 0.); }

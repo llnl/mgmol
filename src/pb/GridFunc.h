@@ -222,8 +222,6 @@ public:
     void substract_prod(
         const GridFunc<ScalarType>& v1, const GridFunc<ScalarType>& v2);
     void init_radial(const double[3], const double, const short ftype = 0);
-    void initTrigo3d(const short bc[3], const int n[3]);
-    void initCos3d(const ScalarType k[3]);
     void print_radial(const char[]);
     void defaultTrade_boundaries();
     virtual void trade_boundaries() { defaultTrade_boundaries(); }

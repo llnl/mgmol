@@ -1007,52 +1007,6 @@ void Control::setTolEnergy()
     assert(conv_tol > 0.);
 }
 
-void Control::readRestartInfo(std::ifstream* tfile)
-{
-    std::string zero = "0";
-    if (tfile != nullptr)
-    {
-        // Read in the restart file names
-        std::string filename;
-        (*tfile) >> filename;
-
-        restart_file.assign(run_directory_);
-        restart_file.append("/");
-        restart_file.append(filename);
-
-        if (zero.compare(filename) == 0)
-            restart_info = 0;
-        else
-        {
-            (*tfile) >> restart_info;
-            (*tfile) >> restart_file_type;
-        }
-        (*MPIdata::sout) << "Input restart file: " << restart_file << std::endl;
-    }
-    else
-    {
-        restart_info = 0;
-    }
-
-    printRestartLink();
-
-    MPI_Bcast(&restart_info, 1, MPI_SHORT, 0, comm_global_);
-    MPI_Bcast(&restart_file_type, 1, MPI_SHORT, 0, comm_global_);
-    char buffer[64];
-    if (mype_ == 0)
-    {
-        memcpy(buffer, restart_file.c_str(),
-            (restart_file.size() + 1) * sizeof(char));
-    }
-    int mpirc = MPI_Bcast(buffer, 64, MPI_CHAR, 0, comm_global_);
-    if (mpirc != MPI_SUCCESS)
-    {
-        (*MPIdata::sout)
-            << "Control::readRestartInfo(): MPI Bcast of restart_file failed!!!"
-            << std::endl;
-    }
-}
-
 int Control::setShortSightedSolverParameters(const float fact, const float stol,
     const float dtol, const short kim, const short itmax, const short lfil,
     const short maxfill, const short ilutype)
@@ -1088,28 +1042,6 @@ int Control::setShortSightedSolverParameters(const float fact, const float stol,
     ilu_maxfil    = maxfill;
     ilu_type      = ilutype;
 
-    return 0;
-}
-
-int Control::readThermostatInfo(std::ifstream* tfile)
-{
-    (*tfile) >> thermostat_type;
-    if (thermostat_type != 0 && thermostat_type != 1 && thermostat_type != 2
-        && thermostat_type != 3)
-    {
-        (*MPIdata::sout) << "Invalid thermostat option" << std::endl;
-        return -1;
-    }
-    if (thermostat_type > 0)
-    {
-        (*tfile) >> tkel >> thtime;
-        if (thtime <= 0.)
-        {
-            (*MPIdata::sout)
-                << "Invalid thermostat option: time should be >0." << std::endl;
-            return -1;
-        }
-    }
     return 0;
 }
 
@@ -1205,32 +1137,6 @@ void Control::setSpecies(Potentials& pot)
 
     // Read in pseudopotentials
     pot.readAll(sp_);
-}
-
-void Control::readPotFilenames(std::ifstream* tfile)
-{
-    assert(pot_filenames_.empty());
-
-    for (int i = 0; i < num_species; i++)
-    {
-        std::string pot_filename;
-        short flag = -1;
-        if (mype_ == 0)
-        {
-            (*tfile) >> pot_filename >> flag;
-        }
-
-        pot_filenames_.push_back(pot_filename);
-        pseudopot_flags_.push_back(flag);
-
-        if (mype_ == 0)
-        {
-            read_comments(*tfile);
-            if (onpe0)
-                (*MPIdata::sout) << "Potential file name: " << pot_filenames_[i]
-                                 << std::endl;
-        }
-    }
 }
 
 void Control::registerPotentials(Potentials& pot)

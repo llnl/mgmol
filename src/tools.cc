@@ -198,17 +198,6 @@ void reduceBytes(std::vector<char>& val, const MPI_Comm comm)
     }
 }
 
-/////////////////////////////////////////////////////////////////////////////////////
-// function add or subtract arrays
-void arrayops(const double* const a, const double* const b, const double s,
-    const double e, const int dim, double* result)
-{
-    for (int i = 0; i < dim; i++)
-    {
-        result[i] = e * (a[i] + s * b[i]);
-    }
-}
-
 void printWithTimeStamp(const std::string& string2print, std::ostream& os)
 {
     MGmol_MPI& mmpi = *(MGmol_MPI::instance());
