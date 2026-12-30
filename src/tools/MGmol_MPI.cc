@@ -8,20 +8,17 @@
 // Please also read this link https://github.com/llnl/mgmol/LICENSE
 
 #include "MGmol_MPI.h"
-#include "MPIdata.h"
 #include "Timer.h"
 #include "mgmol_mpi_tools.h"
 
-#include <cmath>
+#include <cstring>
 #include <iostream>
 #include <memory>
-#include <string.h>
 
 #define MIN(a, b) (((a) < (b)) ? (a) : (b))
 #define MAX_SIZE (262144)
 
-Timer MGmol_MPI::split_allreduce_sums_double_tm_("split_allreduce_sums_double");
-Timer MGmol_MPI::split_allreduce_sums_float_tm_("split_allreduce_sums_float");
+Timer MGmol_MPI::split_allreduce_sums_tm_("split_allreduce_sums");
 
 MGmol_MPI* MGmol_MPI::pinstance_ = nullptr;
 std::ostream* MGmol_MPI::os_     = nullptr;
@@ -53,8 +50,7 @@ MGmol_MPI::MGmol_MPI()
 
 void MGmol_MPI::printTimers(std::ostream& os)
 {
-    split_allreduce_sums_double_tm_.print(os);
-    split_allreduce_sums_float_tm_.print(os);
+    split_allreduce_sums_tm_.print(os);
 }
 
 void MGmol_MPI::setupComm(
@@ -159,86 +155,386 @@ void MGmol_MPI::setupComm(
     MPI_Comm_rank(comm_spin_, &mype_spin_);
 }
 
-int MGmol_MPI::bcast(double* val, int size, int root) const
+// namespace without a name restricts visibility of everything declared inside
+// it to the current file
+namespace
 {
-    int mpi_err = MPI_Bcast(val, size, MPI_DOUBLE, root, comm_spin_);
+// MPI datatype, and name used in the error messages, of the scalar types that
+// can be communicated
+template <class T>
+struct MPITraits;
+
+template <>
+struct MPITraits<double>
+{
+    static MPI_Datatype type() { return MPI_DOUBLE; }
+    static const char* name() { return "double"; }
+};
+
+template <>
+struct MPITraits<float>
+{
+    static MPI_Datatype type() { return MPI_FLOAT; }
+    static const char* name() { return "float"; }
+};
+
+template <>
+struct MPITraits<int>
+{
+    static MPI_Datatype type() { return MPI_INT; }
+    static const char* name() { return "int"; }
+};
+
+template <>
+struct MPITraits<short>
+{
+    static MPI_Datatype type() { return MPI_SHORT; }
+    static const char* name() { return "short"; }
+};
+
+template <>
+struct MPITraits<unsigned short>
+{
+    static MPI_Datatype type() { return MPI_UNSIGNED_SHORT; }
+    static const char* name() { return "unsigned short"; }
+};
+
+template <>
+struct MPITraits<char>
+{
+    static MPI_Datatype type() { return MPI_CHAR; }
+    static const char* name() { return "char"; }
+};
+} // namespace
+
+// The functions below implement the communication functions of the class for
+// all the scalar types. They are members (and not free functions) because
+// MGMOL_MPI_ERROR calls MGmol_MPI::abort().
+
+template <class T>
+int MGmol_MPI::bcastImpl(T* val, int size, int root, MPI_Comm comm) const
+{
+    int mpi_err = MPI_Bcast(val, size, MPITraits<T>::type(), root, comm);
     if (mpi_err != MPI_SUCCESS)
     {
-        MGMOL_MPI_ERROR(
-            "ERROR in MPI_Bcast(double*, int) of size " << size << "!!!");
+        MGMOL_MPI_ERROR("MPI_Bcast(" << MPITraits<T>::name()
+                                     << "*, int) of size " << size << "!!!");
     }
     return mpi_err;
+}
+
+template <class T>
+int MGmol_MPI::allreduceImpl(
+    T* sendbuf, T* recvbuf, int count, MPI_Op op, MPI_Comm comm) const
+{
+    int mpi_err = MPI_Allreduce(
+        sendbuf, recvbuf, count, MPITraits<T>::type(), op, comm);
+    if (mpi_err != MPI_SUCCESS)
+    {
+        MGMOL_MPI_ERROR("MPI_Allreduce(" << MPITraits<T>::name() << "*, "
+                                         << MPITraits<T>::name()
+                                         << "*) of size " << count << "!!!");
+    }
+    return mpi_err;
+}
+
+template <class T>
+int MGmol_MPI::allreduceInPlaceImpl(
+    T* buf, int count, MPI_Op op, MPI_Comm comm) const
+{
+    std::unique_ptr<T[]> recvbuf(new T[count]);
+    int ret = allreduceImpl(buf, recvbuf.get(), count, op, comm);
+
+    memcpy(buf, recvbuf.get(), count * sizeof(T));
+
+    return ret;
+}
+
+template <class T>
+int MGmol_MPI::reduceInPlaceImpl(
+    T* buf, int count, MPI_Op op, const int root) const
+{
+    std::unique_ptr<T[]> recvbuf(new T[count]);
+    int ret = reduce(buf, recvbuf.get(), count, op, root);
+
+    if (mype_spin_ == root) memcpy(buf, recvbuf.get(), count * sizeof(T));
+
+    return ret;
+}
+
+template <class T>
+int MGmol_MPI::allreduceSpinImpl(
+    T* sendbuf, T* recvbuf, int count, MPI_Op op) const
+{
+    if (nspin_ == 1) return 0;
+
+    assert(comm_different_spin_ != MPI_COMM_NULL);
+    return allreduceImpl(sendbuf, recvbuf, count, op, comm_different_spin_);
+}
+
+template <class T>
+int MGmol_MPI::exchangeDataSpinImpl(
+    T* localdata, T* remotedata, int count) const
+{
+    if (nspin_ == 1) return 0;
+
+    assert(localdata != nullptr);
+    assert(remotedata != nullptr);
+    assert(myspin_ == 0 || myspin_ == 1);
+
+    assert(comm_different_spin_ != MPI_COMM_NULL);
+    MPI_Request requestr;
+    int src = (myspin_ + 1) % 2;
+    int dst = src;
+    assert(dst == 0 || dst == 1);
+    int mpi_err = MPI_Irecv(remotedata, count, MPITraits<T>::type(), src,
+        myspin_, comm_different_spin_, &requestr);
+    if (mpi_err != MPI_SUCCESS)
+    {
+        MGMOL_MPI_ERROR("MGmol_MPI::exchangeDataSpin(), MPI_Irecv failed!!!");
+    }
+    MPI_Request requests;
+    mpi_err = MPI_Isend(localdata, count, MPITraits<T>::type(), dst,
+        (myspin_ + 1) % 2, comm_different_spin_, &requests);
+    if (mpi_err != MPI_SUCCESS)
+    {
+        MGMOL_MPI_ERROR("MGmol_MPI::exchangeDataSpin(), MPI_Isend failed!!!");
+    }
+
+    mpi_err = MPI_Wait(&requestr, MPI_STATUS_IGNORE);
+    if (mpi_err != MPI_SUCCESS)
+    {
+        MGMOL_MPI_ERROR("MGmol_MPI::exchangeDataSpin() !!!");
+    }
+
+    return mpi_err;
+}
+
+template <class T>
+int MGmol_MPI::sendImpl(T* sendbuf, int count, int dest) const
+{
+    int mpi_err
+        = MPI_Send(sendbuf, count, MPITraits<T>::type(), dest, 0, comm_spin_);
+    if (mpi_err != MPI_SUCCESS)
+    {
+        MGMOL_MPI_ERROR("MPI_Send() of size " << count << "!!!");
+    }
+    return mpi_err;
+}
+
+template <class T>
+int MGmol_MPI::recvImpl(T* recvbuf, int count, int src) const
+{
+    MPI_Status status;
+    int mpi_err = MPI_Recv(
+        recvbuf, count, MPITraits<T>::type(), src, 0, comm_spin_, &status);
+    if (mpi_err != MPI_SUCCESS)
+    {
+        MGMOL_MPI_ERROR("MPI_Recv() of size " << count << "!!!");
+    }
+    return mpi_err;
+}
+
+template <class T>
+int MGmol_MPI::gatherImpl(
+    T* sendbuf, int count, T* recvbuf, int recvbufsize, int root)
+{
+    if (count * size_ != recvbufsize) MGMOL_MPI_ERROR("incorrect array sizes!");
+
+    int mpi_err = MPI_Gather(sendbuf, count, MPITraits<T>::type(), recvbuf,
+        count, MPITraits<T>::type(), root, comm_spin_);
+    if (mpi_err != MPI_SUCCESS)
+    {
+        MGMOL_MPI_ERROR("MPI_Gather for " << MPITraits<T>::name()
+                                          << " in MGmol_MPI::gather() !!!");
+    }
+    return mpi_err;
+}
+
+template <class T>
+int MGmol_MPI::allGatherImpl(T* sendbuf, int count, T* recvbuf, int recvbufsize)
+{
+    if (count * size_ != recvbufsize) MGMOL_MPI_ERROR("incorrect array sizes!");
+
+    int mpi_err = MPI_Allgather(sendbuf, count, MPITraits<T>::type(), recvbuf,
+        count, MPITraits<T>::type(), comm_spin_);
+    if (mpi_err != MPI_SUCCESS)
+    {
+        MGMOL_MPI_ERROR("MPI_Allgather for "
+                        << MPITraits<T>::name()
+                        << " in MGmol_MPI::allGather() !!!");
+    }
+    return mpi_err;
+}
+
+template <class T>
+int MGmol_MPI::allGatherVectorImpl(
+    std::vector<T>& sendbuf, std::vector<T>& recvbuf)
+{
+    if (sendbuf.size() * size_ != recvbuf.size())
+        MGMOL_MPI_ERROR("incorrect array sizes!");
+
+    return allGatherImpl(sendbuf.data(), (int)sendbuf.size(), recvbuf.data(),
+        (int)recvbuf.size());
+}
+
+template <class T>
+int MGmol_MPI::allGatherImagesImpl(
+    std::vector<T>& sendbuf, std::vector<T>& recvbuf)
+{
+    assert(comm_images_ != MPI_COMM_NULL);
+    if (sendbuf.size() * nimages_ != recvbuf.size())
+    {
+        std::cerr << "sendbuf.size()=" << sendbuf.size()
+                  << ", recvbuf.size()=" << recvbuf.size()
+                  << ", nimages_=" << nimages_ << std::endl;
+        MGMOL_MPI_ERROR("incorrect array sizes for "
+                        << MPITraits<T>::name()
+                        << " in MGmol_MPI::allGatherImagesImpl() !!!");
+    }
+    assert(sendbuf.size() * nimages_ == recvbuf.size());
+    int count   = (int)sendbuf.size();
+    int mpi_err = MPI_Allgather(sendbuf.data(), count, MPITraits<T>::type(),
+        recvbuf.data(), count, MPITraits<T>::type(), comm_images_);
+    if (mpi_err != MPI_SUCCESS)
+    {
+        MGMOL_MPI_ERROR("MPI_Allgather for "
+                        << MPITraits<T>::name()
+                        << " in MGmol_MPI::allGatherImages() !!!");
+    }
+    return mpi_err;
+}
+
+template <class T>
+int MGmol_MPI::allGatherVImpl(std::vector<T>& sendbuf, std::vector<T>& recvbuf)
+{
+    int sendcount = (int)sendbuf.size();
+    std::vector<int> recvcounts(size_);
+    int mpi_err = MPI_Allgather(
+        &sendcount, 1, MPI_INT, recvcounts.data(), 1, MPI_INT, comm_spin_);
+    if (mpi_err != MPI_SUCCESS)
+    {
+        MGMOL_MPI_ERROR("MPI_Allgather in MGmol_MPI::allGatherV() !!!");
+    }
+
+    std::vector<int> displs(size_);
+    displs[0] = 0;
+    for (int i = 1; i < size_; i++)
+    {
+        displs[i] = displs[i - 1] + recvcounts[i - 1];
+    }
+
+    recvbuf.resize(displs[size_ - 1] + recvcounts[size_ - 1]);
+
+    mpi_err = MPI_Allgatherv(sendbuf.data(), sendcount, MPITraits<T>::type(),
+        recvbuf.data(), recvcounts.data(), displs.data(), MPITraits<T>::type(),
+        comm_spin_);
+    if (mpi_err != MPI_SUCCESS)
+    {
+        MGMOL_MPI_ERROR("MPI_Allgatherv in MGmol_MPI::allGatherV() !!!");
+    }
+    return mpi_err;
+}
+
+template <class T>
+int MGmol_MPI::scatterImpl(
+    T* sendbuf, int sendbufsize, T* recvbuf, int count, int root)
+{
+    if (count * size_ != sendbufsize)
+        MGMOL_MPI_ERROR("incorrect scatter size!!!");
+
+    int mpi_err = MPI_Scatter(sendbuf, count, MPITraits<T>::type(), recvbuf,
+        count, MPITraits<T>::type(), root, comm_spin_);
+    if (mpi_err != MPI_SUCCESS)
+    {
+        MGMOL_MPI_ERROR("MPI_Scatter for " << MPITraits<T>::name()
+                                           << " in MGmol_MPI::scatter() !!!");
+    }
+    return mpi_err;
+}
+
+template <class T>
+void MGmol_MPI::splitAllreduceSumsImpl(T* array, const int nelements)
+{
+    if (nelements <= 0) return;
+
+    split_allreduce_sums_tm_.start();
+
+    const int work_size = MIN(MAX_SIZE, nelements);
+    std::unique_ptr<T[]> work(new T[work_size]);
+
+    const int nblocks   = nelements / work_size;
+    const int remainder = nelements % work_size;
+
+    T* array_ptr = array;
+
+    for (int block = 0; block < nblocks; block++)
+    {
+        int rc = MPI_Allreduce(array_ptr, work.get(), work_size,
+            MPITraits<T>::type(), MPI_SUM, commSpin());
+        if (rc != MPI_SUCCESS)
+        {
+            MGMOL_MPI_ERROR(
+                "MPI_allreduce " << MPITraits<T>::name() << " sum failed!!!");
+        }
+        memcpy(array_ptr, work.get(), work_size * sizeof(T));
+
+        array_ptr += work_size;
+    }
+
+    if (remainder)
+    {
+        int rc = MPI_Allreduce(array_ptr, work.get(), remainder,
+            MPITraits<T>::type(), MPI_SUM, commSpin());
+        if (rc != MPI_SUCCESS)
+        {
+            MGMOL_MPI_ERROR(
+                "MPI_allreduce " << MPITraits<T>::name() << " sum failed!!!");
+        }
+        memcpy(array_ptr, work.get(), remainder * sizeof(T));
+    }
+
+    split_allreduce_sums_tm_.stop();
+}
+
+int MGmol_MPI::bcast(double* val, int size, int root) const
+{
+    return bcastImpl(val, size, root, comm_spin_);
 }
 
 int MGmol_MPI::bcast(float* val, int size, int root) const
 {
-    int mpi_err = MPI_Bcast(val, size, MPI_FLOAT, root, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR(
-            "ERROR in MPI_Bcast(float*, int) of size " << size << "!!!");
-    }
-    return mpi_err;
+    return bcastImpl(val, size, root, comm_spin_);
 }
 
 int MGmol_MPI::bcast(int* val, int size, int root) const
 {
-    int mpi_err = MPI_Bcast(val, size, MPI_INT, root, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Bcast(int*, int) of size " << size << "!!!");
-    }
-    return mpi_err;
+    return bcastImpl(val, size, root, comm_spin_);
 }
 
 int MGmol_MPI::bcast(short* val, int size, int root) const
 {
-    int mpi_err = MPI_Bcast(val, size, MPI_SHORT, root, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Bcast(short*, int) of size " << size << "!!!");
-    }
-    return mpi_err;
-}
-
-int MGmol_MPI::bcastGlobal(double* val, int size, int root) const
-{
-    int mpi_err = MPI_Bcast(val, size, MPI_DOUBLE, root, comm_global_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Bcast(double*, int) of size " << size << "!!!");
-    }
-    return mpi_err;
-}
-
-int MGmol_MPI::bcastGlobal(short* val, int size, int root) const
-{
-    int mpi_err = MPI_Bcast(val, size, MPI_SHORT, root, comm_global_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Bcast(short*, int) of size " << size << "!!!");
-    }
-    return mpi_err;
-}
-
-int MGmol_MPI::bcastGlobal(int* val, int size, int root) const
-{
-    int mpi_err = MPI_Bcast(val, size, MPI_INT, root, comm_global_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Bcast(short*, int) of size " << size << "!!!");
-    }
-    return mpi_err;
+    return bcastImpl(val, size, root, comm_spin_);
 }
 
 int MGmol_MPI::bcast(char* val, int size, int root) const
 {
-    int mpi_err = MPI_Bcast(val, size, MPI_CHAR, root, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Bcast(char*, int) of size " << size << "!!!");
-    }
-    return mpi_err;
+    return bcastImpl(val, size, root, comm_spin_);
+}
+
+int MGmol_MPI::bcastGlobal(double* val, int size, int root) const
+{
+    return bcastImpl(val, size, root, comm_global_);
+}
+
+int MGmol_MPI::bcastGlobal(short* val, int size, int root) const
+{
+    return bcastImpl(val, size, root, comm_global_);
+}
+
+int MGmol_MPI::bcastGlobal(int* val, int size, int root) const
+{
+    return bcastImpl(val, size, root, comm_global_);
 }
 
 int MGmol_MPI::reduce(double* sendbuf, double* recvbuf, int count, MPI_Op op,
@@ -246,96 +542,60 @@ int MGmol_MPI::reduce(double* sendbuf, double* recvbuf, int count, MPI_Op op,
 {
     return mgmol_tools::reduce(sendbuf, recvbuf, count, op, root, comm_spin_);
 }
-
 int MGmol_MPI::reduce(
     float* sendbuf, float* recvbuf, int count, MPI_Op op, const int root) const
 {
     return mgmol_tools::reduce(sendbuf, recvbuf, count, op, root, comm_spin_);
 }
-
 int MGmol_MPI::reduce(
     int* sendbuf, int* recvbuf, int count, MPI_Op op, const int root) const
 {
     return mgmol_tools::reduce(sendbuf, recvbuf, count, op, root, comm_spin_);
 }
-
 int MGmol_MPI::reduce(
     short* sendbuf, short* recvbuf, int count, MPI_Op op, const int root) const
 {
     return mgmol_tools::reduce(sendbuf, recvbuf, count, op, root, comm_spin_);
 }
-
 int MGmol_MPI::allreduce(
     double* sendbuf, double* recvbuf, int count, MPI_Op op) const
 {
-    int mpi_err
-        = MPI_Allreduce(sendbuf, recvbuf, count, MPI_DOUBLE, op, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR(
-            "MPI_Allreduce(double*, double*) of size " << count << "!!!");
-    }
-    return mpi_err;
+    return allreduceImpl(sendbuf, recvbuf, count, op, comm_spin_);
 }
 
 int MGmol_MPI::allreduce(
     float* sendbuf, float* recvbuf, int count, MPI_Op op) const
 {
-    int mpi_err
-        = MPI_Allreduce(sendbuf, recvbuf, count, MPI_FLOAT, op, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR(
-            "MPI_Allreduce(float*, float*) of size " << count << "!!!");
-    }
-    return mpi_err;
+    return allreduceImpl(sendbuf, recvbuf, count, op, comm_spin_);
 }
 
 int MGmol_MPI::allreduce(int* sendbuf, int* recvbuf, int count, MPI_Op op) const
 {
-    int mpi_err
-        = MPI_Allreduce(sendbuf, recvbuf, count, MPI_INT, op, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allreduce(int*, int*) of size " << count << "!!!");
-    }
-    return mpi_err;
+    return allreduceImpl(sendbuf, recvbuf, count, op, comm_spin_);
 }
 
 int MGmol_MPI::allreduce(
     short* sendbuf, short* recvbuf, int count, MPI_Op op) const
 {
-    int mpi_err
-        = MPI_Allreduce(sendbuf, recvbuf, count, MPI_SHORT, op, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allreduce(int*, int*) of size " << count << "!!!");
-    }
-    return mpi_err;
+    return allreduceImpl(sendbuf, recvbuf, count, op, comm_spin_);
 }
 
 int MGmol_MPI::allreduceGlobal(
     int* sendbuf, int* recvbuf, int count, MPI_Op op) const
 {
-    int mpi_err
-        = MPI_Allreduce(sendbuf, recvbuf, count, MPI_INT, op, comm_global_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allreduce(int*, int*) of size " << count << "!!!");
-    }
-    return mpi_err;
+    return allreduceImpl(sendbuf, recvbuf, count, op, comm_global_);
 }
 
 int MGmol_MPI::allreduceGlobal(
     double* sendbuf, double* recvbuf, int count, MPI_Op op) const
 {
-    int mpi_err
-        = MPI_Allreduce(sendbuf, recvbuf, count, MPI_DOUBLE, op, comm_global_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allreduce(int*, int*) of size " << count << "!!!");
-    }
-    return mpi_err;
+    return allreduceImpl(sendbuf, recvbuf, count, op, comm_global_);
+}
+
+int MGmol_MPI::allreduceImages(
+    double* sendbuf, double* recvbuf, int count, MPI_Op op) const
+{
+    return allreduceImpl(sendbuf, recvbuf, count, op, comm_images_);
 }
 
 int MGmol_MPI::getRankMinVal(const double val, int* rank)
@@ -380,246 +640,83 @@ int MGmol_MPI::getRankMaxVal(const float val, int* rank)
     return mpi_err;
 }
 
-int MGmol_MPI::allreduceImages(
-    double* sendbuf, double* recvbuf, int count, MPI_Op op) const
-{
-    int mpi_err
-        = MPI_Allreduce(sendbuf, recvbuf, count, MPI_DOUBLE, op, comm_images_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR(
-            "MPI_Allreduce(double*, double*) of size " << count << "!!!");
-    }
-    return mpi_err;
-}
-
 int MGmol_MPI::reduce(double* buf, int count, MPI_Op op, const int root) const
 {
-    double* recvbuf = new double[count];
-    int ret         = reduce(buf, recvbuf, count, op, root);
-
-    if (mype_spin_ == root) memcpy(buf, recvbuf, count * sizeof(double));
-    delete[] recvbuf;
-
-    return ret;
+    return reduceInPlaceImpl(buf, count, op, root);
 }
 
 int MGmol_MPI::reduce(float* buf, int count, MPI_Op op, const int root) const
 {
-    float* recvbuf = new float[count];
-    int ret        = reduce(buf, recvbuf, count, op, root);
-
-    if (mype_spin_ == root) memcpy(buf, recvbuf, count * sizeof(float));
-    delete[] recvbuf;
-
-    return ret;
+    return reduceInPlaceImpl(buf, count, op, root);
 }
 
 int MGmol_MPI::reduce(int* buf, int count, MPI_Op op, const int root) const
 {
-    int* recvbuf = new int[count];
-    int ret      = reduce(buf, recvbuf, count, op, root);
-
-    if (mype_spin_ == root) memcpy(buf, recvbuf, count * sizeof(int));
-    delete[] recvbuf;
-
-    return ret;
+    return reduceInPlaceImpl(buf, count, op, root);
 }
 
 int MGmol_MPI::reduce(short* buf, int count, MPI_Op op, const int root) const
 {
-    short* recvbuf = new short[count];
-    int ret        = reduce(buf, recvbuf, count, op, root);
-
-    if (mype_spin_ == root) memcpy(buf, recvbuf, count * sizeof(short));
-    delete[] recvbuf;
-
-    return ret;
+    return reduceInPlaceImpl(buf, count, op, root);
 }
 
 int MGmol_MPI::allreduce(double* buf, int count, MPI_Op op) const
 {
-    double* recvbuf = new double[count];
-    int ret         = allreduce(buf, recvbuf, count, op);
-
-    memcpy(buf, recvbuf, count * sizeof(double));
-    delete[] recvbuf;
-
-    return ret;
+    return allreduceInPlaceImpl(buf, count, op, comm_spin_);
 }
 
 int MGmol_MPI::allreduce(float* buf, int count, MPI_Op op) const
 {
-    float* recvbuf = new float[count];
-    int ret        = allreduce(buf, recvbuf, count, op);
-
-    memcpy(buf, recvbuf, count * sizeof(float));
-    delete[] recvbuf;
-
-    return ret;
+    return allreduceInPlaceImpl(buf, count, op, comm_spin_);
 }
 
 int MGmol_MPI::allreduce(int* buf, int count, MPI_Op op) const
 {
-    int* recvbuf = new int[count];
-    int ret      = allreduce(buf, recvbuf, count, op);
-
-    memcpy(buf, recvbuf, count * sizeof(int));
-    delete[] recvbuf;
-
-    return ret;
+    return allreduceInPlaceImpl(buf, count, op, comm_spin_);
 }
 
 int MGmol_MPI::allreduceGlobal(int* buf, int count, MPI_Op op) const
 {
-    int* recvbuf = new int[count];
-    int ret      = allreduceGlobal(buf, recvbuf, count, op);
-
-    memcpy(buf, recvbuf, count * sizeof(int));
-    delete[] recvbuf;
-
-    return ret;
+    return allreduceInPlaceImpl(buf, count, op, comm_global_);
 }
 
 int MGmol_MPI::allreduceGlobal(double* buf, int count, MPI_Op op) const
 {
-    double* recvbuf = new double[count];
-    int ret         = allreduceGlobal(buf, recvbuf, count, op);
-
-    memcpy(buf, recvbuf, count * sizeof(double));
-    delete[] recvbuf;
-
-    return ret;
+    return allreduceInPlaceImpl(buf, count, op, comm_global_);
 }
 
 int MGmol_MPI::allreduce(short* buf, int count, MPI_Op op) const
 {
-    short* recvbuf = new short[count];
-    int ret        = allreduce(buf, recvbuf, count, op);
-
-    memcpy(buf, recvbuf, count * sizeof(short));
-    delete[] recvbuf;
-
-    return ret;
+    return allreduceInPlaceImpl(buf, count, op, comm_spin_);
 }
 
 int MGmol_MPI::allreduceImages(double* buf, int count, MPI_Op op) const
 {
-    double* recvbuf = new double[count];
-    int ret         = allreduceImages(buf, recvbuf, count, op);
-
-    memcpy(buf, recvbuf, count * sizeof(double));
-    delete[] recvbuf;
-
-    return ret;
+    return allreduceInPlaceImpl(buf, count, op, comm_images_);
 }
 
 int MGmol_MPI::allreduceSpin(
     double* sendbuf, double* recvbuf, int count, MPI_Op op) const
 {
-    if (nspin_ == 1) return 0;
-
-    assert(comm_different_spin_ != MPI_COMM_NULL);
-    int mpi_err = MPI_Allreduce(
-        sendbuf, recvbuf, count, MPI_DOUBLE, op, comm_different_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR(
-            "MPI_Allreduce(double*, double*) of size " << count << "!!!");
-    }
-    return mpi_err;
+    return allreduceSpinImpl(sendbuf, recvbuf, count, op);
 }
 
 int MGmol_MPI::allreduceSpin(
     float* sendbuf, float* recvbuf, int count, MPI_Op op) const
 {
-    if (nspin_ == 1) return 0;
-
-    assert(comm_different_spin_ != MPI_COMM_NULL);
-    int mpi_err = MPI_Allreduce(
-        sendbuf, recvbuf, count, MPI_FLOAT, op, comm_different_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR(
-            "MPI_Allreduce(double*, double*) of size " << count << "!!!");
-    }
-    return mpi_err;
+    return allreduceSpinImpl(sendbuf, recvbuf, count, op);
 }
 
 int MGmol_MPI::exchangeDataSpin(
     double* localdata, double* remotedata, int count) const
 {
-    if (nspin_ == 1) return 0;
-
-    assert(localdata != nullptr);
-    assert(remotedata != nullptr);
-    assert(myspin_ == 0 || myspin_ == 1);
-
-    assert(comm_different_spin_ != MPI_COMM_NULL);
-    MPI_Request requestr;
-    int src = (myspin_ + 1) % 2;
-    int dst = src;
-    assert(dst == 0 || dst == 1);
-    int mpi_err = MPI_Irecv(remotedata, count, MPI_DOUBLE, src, myspin_,
-        comm_different_spin_, &requestr);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MGmol_MPI::exchangeDataSpin(), MPI_Irecv failed!!!");
-    }
-    MPI_Request requests;
-    mpi_err = MPI_Isend(localdata, count, MPI_DOUBLE, dst, (myspin_ + 1) % 2,
-        comm_different_spin_, &requests);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MGmol_MPI::exchangeDataSpin(), MPI_Isend failed!!!");
-    }
-
-    mpi_err = MPI_Wait(&requestr, MPI_STATUS_IGNORE);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MGmol_MPI::exchangeDataSpin() !!!");
-    }
-    // barrier();
-
-    return mpi_err;
+    return exchangeDataSpinImpl(localdata, remotedata, count);
 }
 
 int MGmol_MPI::exchangeDataSpin(
     float* localdata, float* remotedata, int count) const
 {
-    if (nspin_ == 1) return 0;
-
-    assert(localdata != nullptr);
-    assert(remotedata != nullptr);
-    assert(myspin_ == 0 || myspin_ == 1);
-
-    assert(comm_different_spin_ != MPI_COMM_NULL);
-    MPI_Request requestr;
-    int src = (myspin_ + 1) % 2;
-    int dst = src;
-    assert(dst == 0 || dst == 1);
-    int mpi_err = MPI_Irecv(remotedata, count, MPI_FLOAT, src, myspin_,
-        comm_different_spin_, &requestr);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("exchangeDataSpin(), MPI_Irecv failed!!!");
-    }
-    MPI_Request requests;
-    mpi_err = MPI_Isend(localdata, count, MPI_FLOAT, dst, (myspin_ + 1) % 2,
-        comm_different_spin_, &requests);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("exchangeDataSpin(), MPI_Isend failed!!!");
-    }
-
-    mpi_err = MPI_Wait(&requestr, MPI_STATUS_IGNORE);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MGmol_MPI::exchangeDataSpin() !!!");
-    }
-    // barrier();
-
-    return mpi_err;
+    return exchangeDataSpinImpl(localdata, remotedata, count);
 }
 
 bool MGmol_MPI::compareSpin(const double val)
@@ -627,7 +724,7 @@ bool MGmol_MPI::compareSpin(const double val)
     double otherval;
     double myval = val;
     exchangeDataSpin(&myval, &otherval, 1);
-    if (fabs(val - otherval) > 1.e-8)
+    if (std::abs(val - otherval) > 1.e-8)
     {
         if (instancePE0())
         {
@@ -639,68 +736,32 @@ bool MGmol_MPI::compareSpin(const double val)
 
 int MGmol_MPI::send(double* sendbuf, int count, int dest) const
 {
-    int mpi_err = MPI_Send(sendbuf, count, MPI_DOUBLE, dest, 0, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Send() of size " << count << "!!!");
-    }
-    return mpi_err;
+    return sendImpl(sendbuf, count, dest);
 }
 
 int MGmol_MPI::recv(double* recvbuf, int count, int src) const
 {
-    MPI_Status status;
-    int mpi_err
-        = MPI_Recv(recvbuf, count, MPI_DOUBLE, src, 0, comm_spin_, &status);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Recv() of size " << count << "!!!");
-    }
-    return mpi_err;
+    return recvImpl(recvbuf, count, src);
 }
 
 int MGmol_MPI::send(float* sendbuf, int count, int dest) const
 {
-    int mpi_err = MPI_Send(sendbuf, count, MPI_FLOAT, dest, 0, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Send() of size " << count << "!!!");
-    }
-    return mpi_err;
+    return sendImpl(sendbuf, count, dest);
 }
 
 int MGmol_MPI::recv(float* recvbuf, int count, int src) const
 {
-    MPI_Status status;
-    int mpi_err
-        = MPI_Recv(recvbuf, count, MPI_FLOAT, src, 0, comm_spin_, &status);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Recv() of size " << count << "!!!");
-    }
-    return mpi_err;
+    return recvImpl(recvbuf, count, src);
 }
 
 int MGmol_MPI::send(int* sendbuf, int count, int dest) const
 {
-    int mpi_err = MPI_Send(sendbuf, count, MPI_INT, dest, 0, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Send() of size " << count << "!!!");
-    }
-    return mpi_err;
+    return sendImpl(sendbuf, count, dest);
 }
 
 int MGmol_MPI::recv(int* recvbuf, int count, int src) const
 {
-    MPI_Status status;
-    int mpi_err
-        = MPI_Recv(recvbuf, count, MPI_INT, src, 0, comm_spin_, &status);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Recv() of size " << count << "!!!");
-    }
-    return mpi_err;
+    return recvImpl(recvbuf, count, src);
 }
 
 int MGmol_MPI::bcast(std::string& common_string) const
@@ -723,7 +784,8 @@ int MGmol_MPI::bcast(std::string& common_string, MPI_Comm comm) const
     }
     assert(size_str < 256);
 
-    char* buffer = new char[size_str + 1];
+    std::vector<char> buffer_vec(size_str + 1);
+    char* buffer = buffer_vec.data();
     if (mype_spin_ == 0)
     {
         common_string.copy(buffer, std::string::npos);
@@ -736,378 +798,101 @@ int MGmol_MPI::bcast(std::string& common_string, MPI_Comm comm) const
     }
 
     common_string.assign(&buffer[0], size_str);
-    delete[] buffer;
     return mpi_err;
 }
 
 int MGmol_MPI::gather(
     double* sendbuf, int s_count, double* recvbuf, int recvbufsize, int root)
 {
-    if (s_count * size_ != recvbufsize)
-        MGMOL_MPI_ERROR("incorrect array sizes!");
-
-    int count   = s_count;
-    int mpi_err = MPI_Gather(sendbuf, count, MPI_DOUBLE, recvbuf, count,
-        MPI_DOUBLE, root, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_gather for int in MGmol_MPI::gather() !!!");
-    }
-
-    return mpi_err;
+    return gatherImpl(sendbuf, s_count, recvbuf, recvbufsize, root);
 }
 
 int MGmol_MPI::gather(
     float* sendbuf, int s_count, float* recvbuf, int recvbufsize, int root)
 {
-    if (s_count * size_ != recvbufsize)
-        MGMOL_MPI_ERROR("incorrect array sizes!");
-
-    int count   = s_count;
-    int mpi_err = MPI_Gather(
-        sendbuf, count, MPI_FLOAT, recvbuf, count, MPI_FLOAT, root, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_gather for int in MGmol_MPI::gather() !!!");
-    }
-
-    return mpi_err;
+    return gatherImpl(sendbuf, s_count, recvbuf, recvbufsize, root);
 }
 
 int MGmol_MPI::gather(
     int* sendbuf, int s_count, int* recvbuf, int recvbufsize, int root)
 {
-    if (s_count * size_ != recvbufsize)
-        MGMOL_MPI_ERROR("incorrect array sizes!");
-
-    int count   = s_count;
-    int mpi_err = MPI_Gather(
-        sendbuf, count, MPI_INT, recvbuf, count, MPI_INT, root, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_gather for int in MGmol_MPI::gather() !!!");
-    }
-
-    return mpi_err;
+    return gatherImpl(sendbuf, s_count, recvbuf, recvbufsize, root);
 }
 
 int MGmol_MPI::allGather(
     std::vector<double>& sendbuf, std::vector<double>& recvbuf)
 {
-    if (sendbuf.size() * size_ != recvbuf.size())
-        MGMOL_MPI_ERROR("incorrect array sizes!");
-    int count   = (int)sendbuf.size();
-    int mpi_err = MPI_Allgather(&sendbuf[0], count, MPI_DOUBLE, &recvbuf[0],
-        count, MPI_DOUBLE, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR(
-            "MPI_Allgather for double in MGmol_MPI::allGather() !!!");
-    }
-
-    return mpi_err;
+    return allGatherVectorImpl(sendbuf, recvbuf);
 }
 
 int MGmol_MPI::allGather(std::vector<int>& sendbuf, std::vector<int>& recvbuf)
 {
-    if (sendbuf.size() * size_ != recvbuf.size())
-        MGMOL_MPI_ERROR("incorrect array sizes!");
-
-    int count   = (int)sendbuf.size();
-    int mpi_err = MPI_Allgather(
-        &sendbuf[0], count, MPI_INT, &recvbuf[0], count, MPI_INT, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allgather for int in MGmol_MPI::allGather() !!!");
-    }
-
-    return mpi_err;
+    return allGatherVectorImpl(sendbuf, recvbuf);
 }
 
 int MGmol_MPI::allGather(
     double* sendbuf, int s_count, double* recvbuf, int recvbufsize)
 {
-    if (s_count * size_ != recvbufsize)
-        MGMOL_MPI_ERROR("incorrect array sizes!");
-
-    int count   = s_count;
-    int mpi_err = MPI_Allgather(
-        sendbuf, count, MPI_DOUBLE, recvbuf, count, MPI_DOUBLE, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allgather for int in MGmol_MPI::allGather() !!!");
-    }
-
-    return mpi_err;
+    return allGatherImpl(sendbuf, s_count, recvbuf, recvbufsize);
 }
 
 int MGmol_MPI::allGather(
     float* sendbuf, int s_count, float* recvbuf, int recvbufsize)
 {
-    if (s_count * size_ != recvbufsize)
-        MGMOL_MPI_ERROR("incorrect array sizes!");
-
-    int count   = s_count;
-    int mpi_err = MPI_Allgather(
-        sendbuf, count, MPI_FLOAT, recvbuf, count, MPI_FLOAT, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allgather for int in MGmol_MPI::allGather() !!!");
-    }
-
-    return mpi_err;
+    return allGatherImpl(sendbuf, s_count, recvbuf, recvbufsize);
 }
 
 int MGmol_MPI::allGather(
     int* sendbuf, int s_count, int* recvbuf, int recvbufsize)
 {
-    if (s_count * size_ != recvbufsize)
-        MGMOL_MPI_ERROR("incorrect array sizes!");
-
-    int count   = s_count;
-    int mpi_err = MPI_Allgather(
-        sendbuf, count, MPI_INT, recvbuf, count, MPI_INT, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allgather for int in MGmol_MPI::allGather() !!!");
-    }
-
-    return mpi_err;
+    return allGatherImpl(sendbuf, s_count, recvbuf, recvbufsize);
 }
 
 int MGmol_MPI::allGatherImages(
     std::vector<double>& sendbuf, std::vector<double>& recvbuf)
 {
-    assert(comm_images_ != MPI_COMM_NULL);
-    assert(sendbuf.size() * nimages_ == recvbuf.size());
-    int count   = (int)sendbuf.size();
-    int mpi_err = MPI_Allgather(&sendbuf[0], count, MPI_DOUBLE, &recvbuf[0],
-        count, MPI_DOUBLE, comm_images_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR(
-            "MPI_Allgather for double in MGmol_MPI::allGather() !!!");
-    }
-
-    return mpi_err;
+    return allGatherImagesImpl(sendbuf, recvbuf);
 }
 
 int MGmol_MPI::allGatherImages(
     std::vector<int>& sendbuf, std::vector<int>& recvbuf)
 {
-    assert(comm_images_ != MPI_COMM_NULL);
-    if (sendbuf.size() * nimages_ != recvbuf.size())
-    {
-        std::cerr << "sendbuf.size()=" << sendbuf.size()
-                  << ", recvbuf.size()=" << recvbuf.size()
-                  << ", nimages_=" << nimages_ << std::endl;
-    }
-    assert(sendbuf.size() * nimages_ == recvbuf.size());
-    int count   = (int)sendbuf.size();
-    int mpi_err = MPI_Allgather(
-        &sendbuf[0], count, MPI_INT, &recvbuf[0], count, MPI_INT, comm_images_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allgather for int in MGmol_MPI::allGather() !!!");
-    }
-
-    return mpi_err;
+    return allGatherImagesImpl(sendbuf, recvbuf);
 }
 
 int MGmol_MPI::allGatherImages(
     std::vector<short>& sendbuf, std::vector<short>& recvbuf)
 {
-    assert(comm_images_ != MPI_COMM_NULL);
-    if (sendbuf.size() * nimages_ != recvbuf.size())
-    {
-        std::cerr << "sendbuf.size()=" << sendbuf.size()
-                  << ", recvbuf.size()=" << recvbuf.size()
-                  << ", nimages_=" << nimages_ << std::endl;
-    }
-    assert(sendbuf.size() * nimages_ == recvbuf.size());
-    int count   = (int)sendbuf.size();
-    int mpi_err = MPI_Allgather(&sendbuf[0], count, MPI_SHORT, &recvbuf[0],
-        count, MPI_SHORT, comm_images_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allgather for int in MGmol_MPI::allGather() !!!");
-    }
-
-    return mpi_err;
+    return allGatherImagesImpl(sendbuf, recvbuf);
 }
 
 int MGmol_MPI::allGatherV(
     std::vector<double>& sendbuf, std::vector<double>& recvbuf)
 {
-    int sendcount   = (int)sendbuf.size();
-    int* recvcounts = new int[size_];
-    int mpi_err     = MPI_Allgather(
-        &sendcount, 1, MPI_INT, recvcounts, 1, MPI_INT, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allgather in MGmol_MPI::allGatherV() !!!");
-    }
-
-    int* displs = new int[size_];
-    displs[0]   = 0;
-    for (int i = 1; i < size_; i++)
-    {
-        displs[i] = displs[i - 1] + recvcounts[i - 1];
-    }
-
-    recvbuf.resize(displs[size_ - 1] + recvcounts[size_ - 1]);
-    // assert( recvbuf.size()==displs[size_-1]+recvcounts[size_-1] );
-
-    mpi_err = MPI_Allgatherv(&sendbuf[0], sendcount, MPI_DOUBLE, &recvbuf[0],
-        recvcounts, displs, MPI_DOUBLE, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allgatherv in MGmol_MPI::allGatherV() !!!");
-    }
-
-    delete[] displs;
-    delete[] recvcounts;
-
-    return mpi_err;
+    return allGatherVImpl(sendbuf, recvbuf);
 }
 
 int MGmol_MPI::allGatherV(
     std::vector<float>& sendbuf, std::vector<float>& recvbuf)
 {
-    int sendcount   = (int)sendbuf.size();
-    int* recvcounts = new int[size_];
-    int mpi_err     = MPI_Allgather(
-        &sendcount, 1, MPI_INT, recvcounts, 1, MPI_INT, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allgather in MGmol_MPI::allGatherV() !!!");
-    }
-
-    int* displs = new int[size_];
-    displs[0]   = 0;
-    for (int i = 1; i < size_; i++)
-    {
-        displs[i] = displs[i - 1] + recvcounts[i - 1];
-    }
-
-    recvbuf.resize(displs[size_ - 1] + recvcounts[size_ - 1]);
-    // assert( recvbuf.size()==displs[size_-1]+recvcounts[size_-1] );
-
-    mpi_err = MPI_Allgatherv(&sendbuf[0], sendcount, MPI_FLOAT, &recvbuf[0],
-        recvcounts, displs, MPI_FLOAT, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allgatherv in MGmol_MPI::allGatherV() !!!");
-    }
-
-    delete[] displs;
-    delete[] recvcounts;
-
-    return mpi_err;
+    return allGatherVImpl(sendbuf, recvbuf);
 }
 
 int MGmol_MPI::allGatherV(std::vector<int>& sendbuf, std::vector<int>& recvbuf)
 {
-    int sendcount   = (int)sendbuf.size();
-    int* recvcounts = new int[size_];
-    int mpi_err     = MPI_Allgather(
-        &sendcount, 1, MPI_INT, recvcounts, 1, MPI_INT, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allgather in MGmol_MPI::allGatherV() !!!");
-    }
-
-    int* displs = new int[size_];
-    displs[0]   = 0;
-    for (int i = 1; i < size_; i++)
-    {
-        displs[i] = displs[i - 1] + recvcounts[i - 1];
-    }
-
-    recvbuf.resize(displs[size_ - 1] + recvcounts[size_ - 1]);
-    // assert( recvbuf.size()==displs[size_-1]+recvcounts[size_-1] );
-
-    mpi_err = MPI_Allgatherv(&sendbuf[0], sendcount, MPI_INT, &recvbuf[0],
-        recvcounts, displs, MPI_INT, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allgatherv in MGmol_MPI::allGatherV() !!!");
-    }
-
-    delete[] displs;
-    delete[] recvcounts;
-
-    return mpi_err;
+    return allGatherVImpl(sendbuf, recvbuf);
 }
 
 int MGmol_MPI::allGatherV(
     std::vector<short>& sendbuf, std::vector<short>& recvbuf)
 {
-    int sendcount   = (int)sendbuf.size();
-    int* recvcounts = new int[size_];
-    int mpi_err     = MPI_Allgather(
-        &sendcount, 1, MPI_INT, recvcounts, 1, MPI_INT, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allgather in MGmol_MPI::allGatherV() !!!");
-    }
-
-    int* displs = new int[size_];
-    displs[0]   = 0;
-    for (int i = 1; i < size_; i++)
-    {
-        displs[i] = displs[i - 1] + recvcounts[i - 1];
-    }
-
-    recvbuf.resize(displs[size_ - 1] + recvcounts[size_ - 1]);
-    // assert( recvbuf.size()==displs[size_-1]+recvcounts[size_-1] );
-
-    mpi_err = MPI_Allgatherv(&sendbuf[0], sendcount, MPI_SHORT, &recvbuf[0],
-        recvcounts, displs, MPI_SHORT, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allgatherv in MGmol_MPI::allGatherV() !!!");
-    }
-
-    delete[] displs;
-    delete[] recvcounts;
-
-    return mpi_err;
+    return allGatherVImpl(sendbuf, recvbuf);
 }
 
 int MGmol_MPI::allGatherV(
     std::vector<unsigned short>& sendbuf, std::vector<unsigned short>& recvbuf)
 {
-    int sendcount   = (int)sendbuf.size();
-    int* recvcounts = new int[size_];
-    int mpi_err     = MPI_Allgather(
-        &sendcount, 1, MPI_INT, recvcounts, 1, MPI_INT, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allgather in MGmol_MPI::allGatherV() !!!");
-    }
-
-    int* displs = new int[size_];
-    displs[0]   = 0;
-    for (int i = 1; i < size_; i++)
-    {
-        displs[i] = displs[i - 1] + recvcounts[i - 1];
-    }
-
-    recvbuf.resize(displs[size_ - 1] + recvcounts[size_ - 1]);
-    // assert( recvbuf.size()==displs[size_-1]+recvcounts[size_-1] );
-
-    mpi_err = MPI_Allgatherv(&sendbuf[0], sendcount, MPI_UNSIGNED_SHORT,
-        &recvbuf[0], recvcounts, displs, MPI_UNSIGNED_SHORT, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_Allgatherv in MGmol_MPI::allGatherV() !!!");
-    }
-
-    delete[] displs;
-    delete[] recvcounts;
-
-    return mpi_err;
+    return allGatherVImpl(sendbuf, recvbuf);
 }
 
 int MGmol_MPI::allGatherV(
@@ -1134,7 +919,8 @@ int MGmol_MPI::allGatherV(
 
     // convert string to char array
     //    vector<char>charStr(sendcount);
-    char* charStr = new char[sendcount];
+    std::vector<char> charStr_vec(sendcount);
+    char* charStr = charStr_vec.data();
     int idx       = 0;
     for (std::vector<std::string>::iterator str = sendbuf.begin();
          str != sendbuf.end(); ++str)
@@ -1145,7 +931,8 @@ int MGmol_MPI::allGatherV(
     }
     assert(idx == sendcount);
 
-    int* recvcounts = new int[size_];
+    std::vector<int> recvcounts_vec(size_);
+    int* recvcounts = recvcounts_vec.data();
     int mpi_err     = MPI_Allgather(
         &sendcount, 1, MPI_INT, recvcounts, 1, MPI_INT, comm_spin_);
     if (mpi_err != MPI_SUCCESS)
@@ -1153,7 +940,8 @@ int MGmol_MPI::allGatherV(
         MGMOL_MPI_ERROR("MPI_Allgather in MGmol_MPI::allGatherV() !!!");
     }
 
-    int* displs = new int[size_];
+    std::vector<int> displs_vec(size_);
+    int* displs = displs_vec.data();
     displs[0]   = 0;
     totchars    = recvcounts[size_ - 1];
     for (int i = 1; i < size_; i++)
@@ -1162,7 +950,8 @@ int MGmol_MPI::allGatherV(
         totchars += recvcounts[i - 1];
     }
 
-    char* recvdata = new char[totchars];
+    std::vector<char> recvdata_vec(totchars);
+    char* recvdata = recvdata_vec.data();
     mpi_err = MPI_Allgatherv(&charStr[0], sendcount, MPI_CHAR, &recvdata[0],
         recvcounts, displs, MPI_CHAR, comm_spin_);
     if (mpi_err != MPI_SUCCESS)
@@ -1183,11 +972,6 @@ int MGmol_MPI::allGatherV(
         recvbuf.push_back(cstr);
         pos += strLen[i] * sizeof(char);
     }
-
-    delete[] displs;
-    delete[] recvcounts;
-    delete[] charStr;
-    delete[] recvdata;
 
     return mpi_err;
 }
@@ -1213,218 +997,38 @@ int MGmol_MPI::gatherV(
 int MGmol_MPI::scatter(
     double* sendbuf, int sendbufsize, double* recvbuf, int count, int root)
 {
-    if (count * size_ != sendbufsize)
-        MGMOL_MPI_ERROR("incorrect scatter size!!!");
-
-    int mpi_err = MPI_Scatter(sendbuf, count, MPI_DOUBLE, recvbuf, count,
-        MPI_DOUBLE, root, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_gather for int in MGmol_MPI::scatter() !!!");
-    }
-
-    return mpi_err;
+    return scatterImpl(sendbuf, sendbufsize, recvbuf, count, root);
 }
 
 int MGmol_MPI::scatter(
     float* sendbuf, int sendbufsize, float* recvbuf, int count, int root)
 {
-    if (count * size_ != sendbufsize)
-        MGMOL_MPI_ERROR("incorrect scatter size!!!");
-
-    int mpi_err = MPI_Scatter(
-        sendbuf, count, MPI_FLOAT, recvbuf, count, MPI_FLOAT, root, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_gather for int in MGmol_MPI::scatter() !!!");
-    }
-
-    return mpi_err;
+    return scatterImpl(sendbuf, sendbufsize, recvbuf, count, root);
 }
 
 int MGmol_MPI::scatter(
     int* sendbuf, int sendbufsize, int* recvbuf, int count, int root)
 {
-    if (count * size_ != sendbufsize)
-        MGMOL_MPI_ERROR("incorrect scatter size!!!");
-
-    int mpi_err = MPI_Scatter(
-        sendbuf, count, MPI_INT, recvbuf, count, MPI_INT, root, comm_spin_);
-    if (mpi_err != MPI_SUCCESS)
-    {
-        MGMOL_MPI_ERROR("MPI_scatter for int in MGmol_MPI::scatter() !!!");
-    }
-
-    return mpi_err;
+    return scatterImpl(sendbuf, sendbufsize, recvbuf, count, root);
 }
 
 void MGmol_MPI::split_allreduce_sums_float(float* array, const int nelements)
 {
-    split_allreduce_sums_float_tm_.start();
-
-    const int work_size = MIN(MAX_SIZE, nelements);
-    float* work_float   = new float[work_size];
-
-    int newsize   = work_size;
-    int nnblocks  = nelements / newsize;
-    int remainder = (nelements % newsize);
-
-    float* array_ptr = array;
-
-    for (int block = 0; block < nnblocks; block++)
-    {
-
-        int rc = MPI_Allreduce(
-            array_ptr, work_float, newsize, MPI_FLOAT, MPI_SUM, commSpin());
-        if (rc != MPI_SUCCESS)
-        {
-            MGMOL_MPI_ERROR("MPI_allreduce float sum failed!!!");
-        }
-        memcpy(array_ptr, work_float, newsize * sizeof(float));
-
-        array_ptr += newsize;
-    }
-
-    if (remainder)
-    {
-
-        int rc = MPI_Allreduce(
-            array_ptr, work_float, remainder, MPI_FLOAT, MPI_SUM, commSpin());
-        if (rc != MPI_SUCCESS)
-        {
-            MGMOL_MPI_ERROR("MPI_allreduce float sum failed!!!");
-        }
-        memcpy(array_ptr, work_float, remainder * sizeof(float));
-    }
-
-    delete[] work_float;
-
-    split_allreduce_sums_float_tm_.stop();
+    splitAllreduceSumsImpl(array, nelements);
 }
 
 void MGmol_MPI::split_allreduce_sums_double(double* array, const int nelements)
 {
-    split_allreduce_sums_double_tm_.start();
-
-    const int work_size = MIN(MAX_SIZE, nelements);
-    double* work_double = new double[work_size];
-
-    int newsize   = work_size;
-    int nblocks   = nelements / newsize;
-    int remainder = (nelements % newsize);
-
-    double* array_ptr = array;
-
-    for (int block = 0; block < nblocks; block++)
-    {
-
-        int rc = MPI_Allreduce(
-            array_ptr, work_double, newsize, MPI_DOUBLE, MPI_SUM, commSpin());
-        if (rc != MPI_SUCCESS)
-        {
-            MGMOL_MPI_ERROR("MPI_allreduce double sum failed!!!");
-        }
-        memcpy(array_ptr, work_double, newsize * sizeof(double));
-
-        array_ptr += newsize;
-    }
-
-    if (remainder)
-    {
-
-        int rc = MPI_Allreduce(
-            array_ptr, work_double, remainder, MPI_DOUBLE, MPI_SUM, commSpin());
-        if (rc != MPI_SUCCESS)
-        {
-            MGMOL_MPI_ERROR("MPI_allreduce double sum failed!!!");
-        }
-        memcpy(array_ptr, work_double, remainder * sizeof(double));
-    }
-
-    delete[] work_double;
-
-    split_allreduce_sums_double_tm_.stop();
+    splitAllreduceSumsImpl(array, nelements);
 }
 
 void MGmol_MPI::split_allreduce_sums_int(int* array, const int nelements)
 {
-    int* work_int = new int[MAX_SIZE];
-
-    int newsize   = MAX_SIZE;
-    int nblocks   = nelements / newsize;
-    int remainder = (nelements % newsize);
-
-    int* array_ptr = array;
-
-    for (int block = 0; block < nblocks; block++)
-    {
-
-        int rc = MPI_Allreduce(
-            array_ptr, work_int, newsize, MPI_INT, MPI_SUM, commSpin());
-        if (rc != MPI_SUCCESS)
-        {
-            MGMOL_MPI_ERROR("MPI_allreduce int sum failed!!!");
-        }
-        memcpy(array_ptr, work_int, newsize * sizeof(int));
-
-        array_ptr += newsize;
-    }
-
-    if (remainder)
-    {
-
-        int rc = MPI_Allreduce(
-            array_ptr, work_int, remainder, MPI_INT, MPI_SUM, commSpin());
-        if (rc != MPI_SUCCESS)
-        {
-            MGMOL_MPI_ERROR("MPI_allreduce int sum failed!!!");
-        }
-        memcpy(array_ptr, work_int, remainder * sizeof(int));
-    }
-
-    delete[] work_int;
+    splitAllreduceSumsImpl(array, nelements);
 }
 
 void MGmol_MPI::split_allreduce_sums_short(
     short int* array, const int nelements)
 {
-    assert(nelements > 0);
-
-    short* work_short = new short[MAX_SIZE];
-
-    int newsize   = MAX_SIZE;
-    int nblocks   = nelements / newsize;
-    int remainder = (nelements % newsize);
-
-    short int* array_ptr = array;
-
-    for (int block = 0; block < nblocks; block++)
-    {
-
-        int rc = MPI_Allreduce(
-            array_ptr, work_short, newsize, MPI_SHORT, MPI_SUM, commSpin());
-        if (rc != MPI_SUCCESS)
-        {
-            MGMOL_MPI_ERROR("ERROR MGmol_MPI::split_allreduce_sums_short: "
-                            "MPI_allreduce int sum failed!!!");
-        }
-        memcpy(array_ptr, work_short, newsize * sizeof(short));
-
-        array_ptr += newsize;
-    }
-
-    if (remainder)
-    {
-
-        int rc = MPI_Allreduce(
-            array_ptr, work_short, remainder, MPI_SHORT, MPI_SUM, commSpin());
-        if (rc != MPI_SUCCESS)
-        {
-            MGMOL_MPI_ERROR("ERROR MGmol_MPI::split_allreduce_sums_short: "
-                            "MPI_allreduce int sum failed!!!");
-        }
-        memcpy(array_ptr, work_short, remainder * sizeof(short));
-    }
-
-    delete[] work_short;
+    splitAllreduceSumsImpl(array, nelements);
 }
