@@ -25,8 +25,6 @@ int reduce(float* sendbuf, float* recvbuf, int count, MPI_Op op, const int root,
 int reduce(short* sendbuf, short* recvbuf, int count, MPI_Op op, const int root,
     const MPI_Comm comm);
 
-int reduce(int* buf, int count, MPI_Op op, const int root, const MPI_Comm comm);
-
 int gatherV(std::vector<std::string>& sendbuf,
     std::vector<std::string>& recvbuf, const int root, const MPI_Comm comm);
 int gatherV(std::vector<int>& sendbuf, std::vector<int>& recvbuf,
