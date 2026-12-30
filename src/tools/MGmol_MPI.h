@@ -67,8 +67,42 @@ private:
 
     static void setupComm(
         const MPI_Comm comm, const bool with_spin, const int nimages);
-    static Timer split_allreduce_sums_double_tm_;
-    static Timer split_allreduce_sums_float_tm_;
+    static Timer split_allreduce_sums_tm_;
+
+    // implementations shared by the overloads for the different scalar types
+    template <class T>
+    int bcastImpl(T* val, int size, int root, MPI_Comm comm) const;
+    template <class T>
+    int allreduceImpl(
+        T* sendbuf, T* recvbuf, int count, MPI_Op op, MPI_Comm comm) const;
+    template <class T>
+    int allreduceInPlaceImpl(T* buf, int count, MPI_Op op, MPI_Comm comm) const;
+    template <class T>
+    int reduceInPlaceImpl(T* buf, int count, MPI_Op op, const int root) const;
+    template <class T>
+    int allreduceSpinImpl(T* sendbuf, T* recvbuf, int count, MPI_Op op) const;
+    template <class T>
+    int exchangeDataSpinImpl(T* localdata, T* remotedata, int count) const;
+    template <class T>
+    int sendImpl(T* sendbuf, int count, int dest) const;
+    template <class T>
+    int recvImpl(T* recvbuf, int count, int src) const;
+    template <class T>
+    int gatherImpl(
+        T* sendbuf, int s_count, T* recvbuf, int recvbufsize, int root);
+    template <class T>
+    int allGatherImpl(T* sendbuf, int s_count, T* recvbuf, int recvbufsize);
+    template <class T>
+    int allGatherVectorImpl(std::vector<T>& sendbuf, std::vector<T>& recvbuf);
+    template <class T>
+    int allGatherImagesImpl(std::vector<T>& sendbuf, std::vector<T>& recvbuf);
+    template <class T>
+    int allGatherVImpl(std::vector<T>& sendbuf, std::vector<T>& recvbuf);
+    template <class T>
+    int scatterImpl(
+        T* sendbuf, int sendbufsize, T* recvbuf, int count, int root);
+    template <class T>
+    void splitAllreduceSumsImpl(T* array, const int nelements);
 
 public:
     static MGmol_MPI* instance()
